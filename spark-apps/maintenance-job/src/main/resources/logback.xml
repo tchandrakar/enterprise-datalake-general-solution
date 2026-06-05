@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  maintenance-job logback config. Keeps the same console pattern as the rest
+  of the lakehouse but bumps the housekeeping logger to DEBUG so the cron
+  output is informative without spelunking through Spark internals.
+-->
+<configuration>
+
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <logger name="com.hilabs.lakehouse.maintenance" level="DEBUG"/>
+  <logger name="com.hilabs.lakehouse"             level="INFO"/>
+  <logger name="org.apache.spark"                 level="WARN"/>
+  <logger name="org.apache.iceberg"               level="WARN"/>
+  <logger name="org.apache.hadoop"                level="WARN"/>
+  <logger name="io.netty"                         level="WARN"/>
+
+  <root level="INFO">
+    <appender-ref ref="STDOUT"/>
+  </root>
+
+</configuration>

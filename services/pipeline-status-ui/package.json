@@ -1,0 +1,67 @@
+{
+  "name": "pipeline-status-ui",
+  "version": "0.1.0",
+  "description": "Control-plane UI for the HiLabs Datalake POC (Bronze/Silver/Gold streaming, Iceberg snapshot browsing, Trino SQL, Kafka inspection, job control). Built on plain Material UI with a swappable design-adapter layer.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.9.0"
+  },
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "lint": "eslint --ext .js,.jsx src",
+    "lint:fix": "npm run lint -- --fix",
+    "prettier": "prettier --check src",
+    "prettier:fix": "prettier --write src"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.3",
+    "@codemirror/lang-sql": "^6.10.0",
+    "@codemirror/state": "^6.6.0",
+    "@codemirror/view": "^6.43.0",
+    "@emotion/react": "^11.13.5",
+    "@emotion/styled": "^11.13.5",
+    "@fontsource/roboto": "^5.1.0",
+    "@mui/icons-material": "^5.16.13",
+    "@mui/material": "^5.16.13",
+    "@mui/x-data-grid": "^7.23.5",
+    "@reduxjs/toolkit": "^2.5.0",
+    "@uiw/react-codemirror": "^4.25.10",
+    "@xyflow/react": "^12.3.5",
+    "axios": "^1.7.9",
+    "dagre": "^0.8.5",
+    "highcharts": "^11.4.8",
+    "highcharts-react-official": "^3.2.1",
+    "notistack": "^3.0.1",
+    "prop-types": "^15.8.1",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-redux": "^9.2.0",
+    "react-router-dom": "^6.28.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "eslint": "^8.57.1",
+    "eslint-config-prettier": "^9.1.0",
+    "eslint-plugin-import": "^2.31.0",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "eslint-plugin-react": "^7.37.2",
+    "eslint-plugin-react-hooks": "^4.6.2",
+    "prettier": "^3.4.2",
+    "vite": "^5.4.11"
+  },
+  "browserslist": {
+    "production": [
+      ">0.2%",
+      "not dead",
+      "not op_mini all"
+    ],
+    "development": [
+      "last 1 chrome version",
+      "last 1 firefox version",
+      "last 1 safari version"
+    ]
+  }
+}

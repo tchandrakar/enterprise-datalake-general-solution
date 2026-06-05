@@ -1,0 +1,22 @@
+# Overrides applied when SPRING_PROFILES_ACTIVE=docker (compose / k8s).
+producer:
+  watcher:
+    root: /landing/incoming
+  s3:
+    endpoint: http://minio:9000
+    bucket: landing
+    access-key: minioadmin
+    secret-key: minioadmin
+
+kafka:
+  bootstrap-servers: kafka:29092
+
+audit:
+  jdbc:
+    url: ${AUDIT_JDBC_URL:jdbc:postgresql://postgres:5432/audit_log}
+    user: ${AUDIT_JDBC_USER:audit}
+    password: ${AUDIT_JDBC_PASSWORD:audit_change_me}
+
+logging:
+  level:
+    com.hilabs.producer: INFO

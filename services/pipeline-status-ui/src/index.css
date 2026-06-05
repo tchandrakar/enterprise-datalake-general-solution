@@ -1,0 +1,48 @@
+/* Global base styles.
+ *
+ * NOT a design layer: typography/palette live in src/theme/index.js. This file
+ * only holds React-Flow's required base CSS and a few cosmetic resets that MUI
+ * does not own (scrollbar styling, html background).
+ */
+
+/* React-Flow base styles for the pipeline DAG canvas */
+@import '@xyflow/react/dist/style.css';
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+}
+
+* {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+code,
+pre {
+  font-family:
+    'Roboto Mono', source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
+    monospace;
+}
+
+html {
+  background-color: #f9fafa;
+}
+
+/* scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #a5a5a5;
+  border-radius: 10px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #787878;
+}

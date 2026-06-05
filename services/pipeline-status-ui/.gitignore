@@ -1,0 +1,8 @@
+node_modules
+dist
+.vite
+.eslintcache
+.DS_Store
+*.log
+.env.local
+.env.*.local

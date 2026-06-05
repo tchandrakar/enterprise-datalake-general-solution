@@ -1,0 +1,145 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://hilabs.com/datalake-poc/schemas/pointer-message.schema.json",
+  "title": "PointerMessage",
+  "description": "Envelope published by producer-svc onto ingest.events.* topics. Bronze ingestors consume this and read the actual data from s3_path. The envelope is the contract between producer-svc, control-plane-api, and every Spark Structured Streaming ingestor. Schema version 1.0.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_id",
+    "producer_id",
+    "dataset_id",
+    "dataset_version",
+    "s3_path",
+    "format",
+    "checksum_md5",
+    "event_ts",
+    "ingest_mode"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "description": "Envelope schema version. Bump if any field is added/removed/renamed.",
+      "const": "1.0"
+    },
+    "event_id": {
+      "type": "string",
+      "description": "Globally unique event identifier — used for idempotency in the bronze ingestor (MERGE on event_id).",
+      "format": "uuid",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "producer_id": {
+      "type": "string",
+      "description": "Identifier of the emitting producer (e.g. 'producer-svc@host-1', 'manual-replay-cli').",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "dataset_id": {
+      "type": "string",
+      "description": "Logical dataset name. MUST be one of the values in dataset-id.values.json.",
+      "enum": [
+        "nppes_npi_monthly",
+        "nppes_npi_weekly_delta",
+        "nppes_othername",
+        "nppes_pracloc",
+        "nppes_endpoint",
+        "nppes_deactivation",
+        "dac_national",
+        "op_general_payments_yearly"
+      ]
+    },
+    "dataset_version": {
+      "type": "string",
+      "description": "Source publisher's version label (e.g. '2026-05', 'PGYR2024_P06302025').",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "s3_path": {
+      "type": "string",
+      "description": "Fully-qualified S3 (or S3-compatible) URL to the raw payload. Schema MUST be s3a:// or s3:// for Spark compatibility.",
+      "pattern": "^s3a?://[a-z0-9][a-z0-9\\.-]{1,61}[a-z0-9]/.+"
+    },
+    "format": {
+      "type": "string",
+      "description": "Physical file format inside the S3 object.",
+      "enum": ["csv", "tsv", "psv", "parquet", "json", "ndjson", "zip"]
+    },
+    "primary_file_in_zip": {
+      "type": ["string", "null"],
+      "description": "If format == 'zip', the relative path of the file inside the archive that the ingestor should read. Required when format='zip', otherwise null/absent.",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "schema_hint_uri": {
+      "type": ["string", "null"],
+      "description": "Optional URI to a header CSV or schema file the ingestor can use for column inference. Useful for NPPES *_fileheader.csv companions.",
+      "format": "uri"
+    },
+    "row_count_hint": {
+      "type": ["integer", "null"],
+      "description": "Optional, source-reported row count. Used by the control plane for sanity-check vs. bronze write count.",
+      "minimum": 0
+    },
+    "checksum_md5": {
+      "type": "string",
+      "description": "MD5 of the raw payload, lowercase hex. Verified by the bronze ingestor before MERGE.",
+      "pattern": "^[a-f0-9]{32}$"
+    },
+    "event_ts": {
+      "type": "string",
+      "description": "ISO-8601 timestamp at which producer-svc emitted this pointer (event-time, not ingest-time).",
+      "format": "date-time"
+    },
+    "ingest_mode": {
+      "type": "string",
+      "description": "Semantics the downstream ingestor must apply. full_snapshot replaces, delta merges, append blindly appends.",
+      "enum": ["full_snapshot", "delta", "append"]
+    }
+  },
+  "allOf": [
+    {
+      "description": "If format == 'zip' then primary_file_in_zip is mandatory.",
+      "if": {
+        "properties": { "format": { "const": "zip" } },
+        "required": ["format"]
+      },
+      "then": {
+        "required": ["primary_file_in_zip"],
+        "properties": {
+          "primary_file_in_zip": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  ],
+  "examples": [
+    {
+      "schema_version": "1.0",
+      "event_id": "f7d3b4a2-5e1c-4a9b-8e3f-2c1d4e5f6a7b",
+      "producer_id": "producer-svc@drop-watcher",
+      "dataset_id": "nppes_npi_monthly",
+      "dataset_version": "2026-05",
+      "s3_path": "s3a://landing/raw/nppes/2026-05/npidata_pfile_20050523-20260510.csv",
+      "format": "csv",
+      "primary_file_in_zip": null,
+      "schema_hint_uri": "s3a://landing/raw/nppes/2026-05/npidata_pfile_20050523-20260510_fileheader.csv",
+      "row_count_hint": 7600000,
+      "checksum_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "event_ts": "2026-06-04T18:24:11Z",
+      "ingest_mode": "full_snapshot"
+    },
+    {
+      "schema_version": "1.0",
+      "event_id": "1c2a8d70-9f4e-4b85-a0c2-7b3e5d6f8c9a",
+      "producer_id": "manual-replay-cli",
+      "dataset_id": "op_general_payments_yearly",
+      "dataset_version": "PGYR2024_P06302025",
+      "s3_path": "s3a://landing/raw/open_payments/PGYR2024/OP_DTL_GNRL_PGYR2024_P06302025_06182025.csv",
+      "format": "csv",
+      "row_count_hint": 14500000,
+      "checksum_md5": "0123456789abcdef0123456789abcdef",
+      "event_ts": "2026-06-04T18:25:00Z",
+      "ingest_mode": "full_snapshot"
+    }
+  ]
+}

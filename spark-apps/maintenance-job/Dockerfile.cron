@@ -1,0 +1,53 @@
+# =============================================================================
+# Dockerfile.cron - supercronic-based scheduler for maintenance-job.
+#
+# Why supercronic and not crond?
+#   * Logs to stdout instead of syslog/mail (container-friendly).
+#   * Single-process, PID 1 friendly, exits non-zero on hook failures so
+#     the orchestrator (compose / k8s) can restart it.
+#   * No setuid required.
+#
+# At runtime supercronic reads /etc/lakehouse/crontab and executes
+# /opt/lakehouse/bin/run-maintenance.sh, which in turn shells out to
+# spark-submit against the spark-master REST endpoint.
+#
+# IMPORTANT - this image deliberately does NOT bundle Spark. We invoke
+# spark-submit by exec'ing into the spark-master container (default) OR by
+# calling the master's REST API (alternative path). For the POC we use the
+# REST path because it does not require a docker socket inside this container.
+# =============================================================================
+
+FROM alpine:3.20
+
+ARG SUPERCRONIC_VERSION=v0.2.31
+ARG SUPERCRONIC_SHA256=d7f4c0886eb85249ad05ed592902fa6865bb9d70
+
+# Tools needed by run-maintenance.sh: bash, curl, jq, ca-certs.
+RUN apk add --no-cache bash curl jq ca-certificates tzdata tini \
+ && curl -fsSLo /usr/local/bin/supercronic \
+      "https://github.com/aptible/supercronic/releases/download/${SUPERCRONIC_VERSION}/supercronic-linux-amd64" \
+ && chmod +x /usr/local/bin/supercronic
+
+RUN addgroup -S lakehouse \
+ && adduser  -S -G lakehouse -h /home/lakehouse lakehouse \
+ && mkdir -p /etc/lakehouse /opt/lakehouse/bin /var/log/lakehouse \
+ && chown -R lakehouse:lakehouse /etc/lakehouse /opt/lakehouse /var/log/lakehouse
+
+COPY spark-apps/maintenance-job/cron/crontab            /etc/lakehouse/crontab
+COPY spark-apps/maintenance-job/cron/run-maintenance.sh /opt/lakehouse/bin/run-maintenance.sh
+
+RUN chmod 0644 /etc/lakehouse/crontab \
+ && chmod 0755 /opt/lakehouse/bin/run-maintenance.sh
+
+USER lakehouse
+
+ENV SPARK_REST_URL="http://spark-master:6066" \
+    SPARK_MASTER_URL="spark://spark-master:7077" \
+    SPARK_APP_JAR="local:///opt/lakehouse/jars/maintenance-job.jar" \
+    LAKEHOUSE_EXTRA_JARS="" \
+    APP_NAME="maintenance-job" \
+    TZ="UTC"
+
+# tini -> supercronic -> children. tini reaps zombies left by spark-submit.
+ENTRYPOINT ["/sbin/tini", "--"]
+CMD ["/usr/local/bin/supercronic", "-passthrough-logs", "/etc/lakehouse/crontab"]

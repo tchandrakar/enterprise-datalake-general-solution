@@ -1,0 +1,145 @@
+spring:
+  application:
+    name: producer-svc
+  main:
+    web-application-type: reactive
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+server:
+  port: 8080
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+  info:
+    git:
+      mode: simple
+
+producer:
+  # Filesystem root the WatchService monitors. Drop a complete file in here and it
+  # will be uploaded + a pointer message published exactly once.
+  watcher:
+    root: ${LANDING_INCOMING_ROOT:/landing/incoming}
+    # Wait this many millis after the last size-change before considering a file "closed"
+    # (debounce against half-written copies from `cp`/`scp`).
+    quiet-period-ms: 1500
+    # How often to poll file size for the debounce check, in millis.
+    poll-interval-ms: 500
+    processed-subdir: _processed
+    failed-subdir: _failed
+    # Glob patterns that, when matched, are ignored (e.g. macOS metadata).
+    ignored-patterns:
+      - ".DS_Store"
+      - "._*"
+      - "*.tmp"
+      - "*.part"
+      - "*.partial"
+      - "*.crdownload"
+  producer-id: ${PRODUCER_ID:producer-svc@drop-watcher}
+  # Filename-prefix -> dataset_id mapping. First match wins, evaluated in order.
+  # Patterns are case-insensitive Java regex against the bare filename.
+  dataset-mapping:
+    - pattern: "^npidata_pfile_.*\\.csv$"
+      dataset-id: nppes_npi_monthly
+      format: csv
+      ingest-mode: full_snapshot
+    - pattern: "^npidata_pfile_.*_delta_.*\\.csv$"
+      dataset-id: nppes_npi_weekly_delta
+      format: csv
+      ingest-mode: delta
+    - pattern: "^othername_pfile_.*\\.csv$"
+      dataset-id: nppes_othername
+      format: csv
+      ingest-mode: full_snapshot
+    - pattern: "^pl_pfile_.*\\.csv$"
+      dataset-id: nppes_pracloc
+      format: csv
+      ingest-mode: full_snapshot
+    - pattern: "^endpoint_pfile_.*\\.csv$"
+      dataset-id: nppes_endpoint
+      format: csv
+      ingest-mode: full_snapshot
+    - pattern: "^NPPES_Deactivated_NPI_Report_.*\\.csv$"
+      dataset-id: nppes_deactivation
+      format: csv
+      ingest-mode: delta
+    - pattern: "^NPPES_Data_Dissemination_.*\\.zip$"
+      dataset-id: nppes_npi_monthly
+      format: zip
+      ingest-mode: full_snapshot
+      primary-file-in-zip: "npidata_pfile.csv"
+    - pattern: "^DAC_NationalDownloadableFile.*\\.csv$"
+      dataset-id: dac_national
+      format: csv
+      ingest-mode: full_snapshot
+    - pattern: "^OP_DTL_GNRL_PGYR.*\\.csv$"
+      dataset-id: op_general_payments_yearly
+      format: csv
+      ingest-mode: full_snapshot
+  # dataset_id -> kafka topic
+  topics:
+    nppes_npi_monthly: ingest.events.nppes
+    nppes_npi_weekly_delta: ingest.events.nppes
+    nppes_othername: ingest.events.nppes
+    nppes_pracloc: ingest.events.nppes
+    nppes_endpoint: ingest.events.nppes
+    nppes_deactivation: ingest.events.nppes
+    dac_national: ingest.events.dac
+    op_general_payments_yearly: ingest.events.openpayments
+  # S3 / MinIO upload destination.
+  s3:
+    endpoint: ${S3_ENDPOINT:http://localhost:9000}
+    region: ${S3_REGION:us-east-1}
+    access-key: ${S3_ACCESS_KEY:minioadmin}
+    secret-key: ${S3_SECRET_KEY:minioadmin}
+    bucket: ${S3_LANDING_BUCKET:landing}
+    path-style-access: true
+  # In-memory ring buffer of the last N events the /api/v1/status endpoint exposes.
+  status:
+    recent-event-buffer: 10
+
+# Audit sink (lakehouse-audit-java). Writes the standard Postgres `audit` schema
+# in the audit_log DB. If audit.jdbc.url / AUDIT_JDBC_URL is blank the AuditService
+# auto-config degrades to a logged no-op, so producer-svc still runs without it.
+audit:
+  jdbc:
+    url: ${AUDIT_JDBC_URL:jdbc:postgresql://localhost:5432/audit_log}
+    user: ${AUDIT_JDBC_USER:audit}
+    password: ${AUDIT_JDBC_PASSWORD:audit_change_me}
+  pool-size: ${AUDIT_POOL_SIZE:2}
+  enabled: ${AUDIT_ENABLED:true}
+
+kafka:
+  bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+  client-id: producer-svc
+
+spring.kafka:
+  bootstrap-servers: ${kafka.bootstrap-servers}
+  producer:
+    client-id: ${kafka.client-id}
+    acks: all
+    retries: 2147483647
+    properties:
+      enable.idempotence: true
+      max.in.flight.requests.per.connection: 5
+      delivery.timeout.ms: 120000
+      request.timeout.ms: 30000
+      linger.ms: 20
+      compression.type: lz4
+    key-serializer: org.apache.kafka.common.serialization.StringSerializer
+    value-serializer: org.apache.kafka.common.serialization.StringSerializer
+
+logging:
+  level:
+    root: INFO
+    com.hilabs.producer: INFO
+    org.apache.kafka: WARN
+    software.amazon.awssdk: WARN

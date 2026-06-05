@@ -1,0 +1,436 @@
+# =============================================================================
+# Bitbucket Pipelines — datalake-poc monorepo CI
+# =============================================================================
+# Repo: mcheck-provider/datalake-poc
+#
+# This is a polyglot monorepo:
+#   * services/*            Java 21 / Spring Boot 3  (Maven)
+#   * spark-apps/*          Spark 3.5.1 / Scala 2.13 (sbt, one sub-project each)
+#   * services/pipeline-status-ui   React 18 + Vite 5 (npm)
+#
+# Strategy: the `default` pipeline runs on EVERY push/PR but every build step is
+# wrapped in a `condition.changesets.includePaths` guard scoped to that module's
+# folder, so a commit that only touches one service only pays for that one
+# build. Bitbucket skips a guarded step (still green, marked "skipped") when its
+# paths did not change. The steps run inside a single `parallel` block so the
+# changed modules build concurrently.
+#
+# ── Monorepo fan-out caveat (READ THIS) ─────────────────────────────────────
+# Two modules are *shared libraries* that the others depend on by source:
+#   * spark-apps/lakehouse-common   — depended on by EVERY spark-apps sub-project
+#   * services/lakehouse-audit-java — depended on by producer-svc + control-plane-api
+# A change confined to one of those libraries will, by path-scoping alone, only
+# trip its OWN step — it will NOT rebuild the dependents, so a downstream
+# compile break can slip through a PR. Until a proper affected-graph tool
+# (e.g. an `sbt`/`mvn` reactor diff, Nx, or Bazel) is wired in, treat any PR
+# that touches a shared lib as a "rebuild the world" PR: run the
+# `release-all` custom pipeline (Pipelines ▸ Run pipeline ▸ custom: release-all)
+# before merging. The includePaths for `lakehouse-common` and
+# `lakehouse-audit-java` below intentionally ALSO list their dependents as a
+# reminder of the blast radius.
+#
+# Local build entry points (mirrored by the steps below):
+#   services/<svc>            : mvn -B verify          (needs lakehouse-audit-java in ~/.m2)
+#   spark-apps (per project)  : sbt <project>/test <project>/assembly
+#   pipeline-status-ui        : npm ci && npm run lint && npm run build
+# =============================================================================
+
+image: atlassian/default-image:4
+
+# -----------------------------------------------------------------------------
+# Caches — keyed by the dependency manifests so a lock/pom/build change busts
+# the cache. Bitbucket persists these between runs on a best-effort basis.
+# -----------------------------------------------------------------------------
+definitions:
+  caches:
+    # Maven local repository (Java services).
+    maven: ~/.m2
+    # sbt boot + ivy/launcher state (Scala spark-apps).
+    sbt: ~/.sbt
+    # Coursier artifact cache — where sbt 1.10 actually stores resolved jars.
+    coursier: ~/.cache/coursier
+    # node_modules for the one npm module in the repo.
+    node: services/pipeline-status-ui/node_modules
+
+  # ---------------------------------------------------------------------------
+  # Reusable step templates (YAML anchors). The `default` pipeline and the
+  # custom pipelines both reference these so build logic lives in exactly one
+  # place. Each anchor declares only `name`/`image`/`caches`/`script`; the
+  # consuming step adds its own `condition` (path guard) where needed.
+  # ---------------------------------------------------------------------------
+
+  # Java / Spring Boot service build.
+  # The Java services depend on the unpublished `com.hilabs:lakehouse-audit-java`
+  # artifact, so we install that shared module into the build's local ~/.m2
+  # first, then `mvn -B verify` the service itself.
+  yaml-anchors:
+    - &build-java
+      name: build-java
+      image: maven:3.9-eclipse-temurin-21
+      caches:
+        - maven
+      script:
+        - echo "Installing shared audit library into local ~/.m2"
+        - mvn -B -ntp -DskipTests -f services/lakehouse-audit-java/pom.xml install
+        - echo "Building service ${SERVICE_DIR:?set SERVICE_DIR}"
+        - mvn -B -ntp -f "${SERVICE_DIR}/pom.xml" verify
+
+    # Scala / Spark sub-project build. SBT_PROJECT is the sbt module name
+    # (e.g. bronze-ingestor). Runs unit tests + produces the assembly fat-jar.
+    - &build-scala
+      name: build-scala
+      image: sbtscala/scala-sbt:eclipse-temurin-21.0.4_7_1.10.2_2.13.14
+      caches:
+        - sbt
+        - coursier
+      script:
+        - echo "Building sbt project ${SBT_PROJECT:?set SBT_PROJECT}"
+        - cd spark-apps
+        - sbt -batch "${SBT_PROJECT}/test" "${SBT_PROJECT}/assembly"
+
+    # React / Vite UI build.
+    - &build-node
+      name: build-node
+      image: node:20
+      caches:
+        - node
+      script:
+        - cd services/pipeline-status-ui
+        - npm ci
+        - npm run lint
+        - npm run build
+
+# -----------------------------------------------------------------------------
+# Pipelines
+# -----------------------------------------------------------------------------
+pipelines:
+  # ===========================================================================
+  # default — runs on every push / PR. Each step is path-guarded so only the
+  # modules whose files changed actually build. All guarded steps share one
+  # parallel block, so changed modules build at the same time.
+  # ===========================================================================
+  default:
+    - parallel:
+        # --------------------------- services (Maven) ---------------------------
+        - step:
+            <<: *build-java
+            name: producer-svc
+            condition:
+              changesets:
+                includePaths:
+                  - "services/producer-svc/**"
+                  # shared audit lib affects this service:
+                  - "services/lakehouse-audit-java/**"
+            script:
+              - export SERVICE_DIR=services/producer-svc
+              - mvn -B -ntp -DskipTests -f services/lakehouse-audit-java/pom.xml install
+              - mvn -B -ntp -f "${SERVICE_DIR}/pom.xml" verify
+
+        - step:
+            <<: *build-java
+            name: control-plane-api
+            condition:
+              changesets:
+                includePaths:
+                  - "services/control-plane-api/**"
+                  - "services/lakehouse-audit-java/**"
+            script:
+              - export SERVICE_DIR=services/control-plane-api
+              - mvn -B -ntp -DskipTests -f services/lakehouse-audit-java/pom.xml install
+              - mvn -B -ntp -f "${SERVICE_DIR}/pom.xml" verify
+
+        - step:
+            <<: *build-java
+            name: lakehouse-audit-java
+            # Shared Java library. Blast radius = producer-svc + control-plane-api.
+            # NOTE: a change here does NOT rebuild those dependents — run the
+            # release-all pipeline before merging a change to this module.
+            condition:
+              changesets:
+                includePaths:
+                  - "services/lakehouse-audit-java/**"
+            script:
+              - export SERVICE_DIR=services/lakehouse-audit-java
+              - mvn -B -ntp -f "${SERVICE_DIR}/pom.xml" verify
+
+        # ----------------------------- UI (npm) ------------------------------
+        - step:
+            <<: *build-node
+            name: pipeline-status-ui
+            condition:
+              changesets:
+                includePaths:
+                  - "services/pipeline-status-ui/**"
+
+        # --------------------- spark-apps (sbt, per project) ------------------
+        - step:
+            <<: *build-scala
+            name: lakehouse-common
+            # Shared Scala library. Blast radius = EVERY spark-apps sub-project.
+            # A change here does NOT rebuild the dependents — run release-all
+            # before merging.
+            condition:
+              changesets:
+                includePaths:
+                  - "spark-apps/lakehouse-common/**"
+                  # build wiring shared by all sub-projects:
+                  - "spark-apps/build.sbt"
+                  - "spark-apps/project/**"
+            script:
+              - cd spark-apps
+              - sbt -batch "lakehouse-common/test"
+
+        - step:
+            <<: *build-scala
+            name: bronze-ingestor
+            condition:
+              changesets:
+                includePaths:
+                  - "spark-apps/bronze-ingestor/**"
+            script:
+              - export SBT_PROJECT=bronze-ingestor
+              - cd spark-apps
+              - sbt -batch "bronze-ingestor/test" "bronze-ingestor/assembly"
+
+        - step:
+            <<: *build-scala
+            name: silver-fhir-practitioner
+            condition:
+              changesets:
+                includePaths:
+                  - "spark-apps/silver-fhir-practitioner/**"
+            script:
+              - export SBT_PROJECT=silver-fhir-practitioner
+              - cd spark-apps
+              - sbt -batch "silver-fhir-practitioner/test" "silver-fhir-practitioner/assembly"
+
+        - step:
+            <<: *build-scala
+            name: silver-fhir-organization
+            condition:
+              changesets:
+                includePaths:
+                  - "spark-apps/silver-fhir-organization/**"
+            script:
+              - export SBT_PROJECT=silver-fhir-organization
+              - cd spark-apps
+              - sbt -batch "silver-fhir-organization/test" "silver-fhir-organization/assembly"
+
+        - step:
+            <<: *build-scala
+            name: silver-fhir-location
+            condition:
+              changesets:
+                includePaths:
+                  - "spark-apps/silver-fhir-location/**"
+            script:
+              - export SBT_PROJECT=silver-fhir-location
+              - cd spark-apps
+              - sbt -batch "silver-fhir-location/test" "silver-fhir-location/assembly"
+
+        - step:
+            <<: *build-scala
+            name: silver-fhir-practitioner-role
+            condition:
+              changesets:
+                includePaths:
+                  - "spark-apps/silver-fhir-practitioner-role/**"
+            script:
+              - export SBT_PROJECT=silver-fhir-practitioner-role
+              - cd spark-apps
+              - sbt -batch "silver-fhir-practitioner-role/test" "silver-fhir-practitioner-role/assembly"
+
+        - step:
+            <<: *build-scala
+            name: silver-fhir-endpoint
+            condition:
+              changesets:
+                includePaths:
+                  - "spark-apps/silver-fhir-endpoint/**"
+            script:
+              - export SBT_PROJECT=silver-fhir-endpoint
+              - cd spark-apps
+              - sbt -batch "silver-fhir-endpoint/test" "silver-fhir-endpoint/assembly"
+
+        - step:
+            <<: *build-scala
+            name: silver-fhir-healthcare-service
+            condition:
+              changesets:
+                includePaths:
+                  - "spark-apps/silver-fhir-healthcare-service/**"
+            script:
+              - export SBT_PROJECT=silver-fhir-healthcare-service
+              - cd spark-apps
+              - sbt -batch "silver-fhir-healthcare-service/test" "silver-fhir-healthcare-service/assembly"
+
+        - step:
+            <<: *build-scala
+            name: silver-fhir-payment-notice
+            condition:
+              changesets:
+                includePaths:
+                  - "spark-apps/silver-fhir-payment-notice/**"
+            script:
+              - export SBT_PROJECT=silver-fhir-payment-notice
+              - cd spark-apps
+              - sbt -batch "silver-fhir-payment-notice/test" "silver-fhir-payment-notice/assembly"
+
+        - step:
+            <<: *build-scala
+            name: gold-provider-360
+            condition:
+              changesets:
+                includePaths:
+                  - "spark-apps/gold-provider-360/**"
+            script:
+              - export SBT_PROJECT=gold-provider-360
+              - cd spark-apps
+              - sbt -batch "gold-provider-360/test" "gold-provider-360/assembly"
+
+        - step:
+            <<: *build-scala
+            name: gold-payment-summary-by-provider-year
+            condition:
+              changesets:
+                includePaths:
+                  - "spark-apps/gold-payment-summary-by-provider-year/**"
+            script:
+              - export SBT_PROJECT=gold-payment-summary-by-provider-year
+              - cd spark-apps
+              - sbt -batch "gold-payment-summary-by-provider-year/test" "gold-payment-summary-by-provider-year/assembly"
+
+        - step:
+            <<: *build-scala
+            name: gold-provider-density-by-county-specialty
+            condition:
+              changesets:
+                includePaths:
+                  - "spark-apps/gold-provider-density-by-county-specialty/**"
+            script:
+              - export SBT_PROJECT=gold-provider-density-by-county-specialty
+              - cd spark-apps
+              - sbt -batch "gold-provider-density-by-county-specialty/test" "gold-provider-density-by-county-specialty/assembly"
+
+        - step:
+            <<: *build-scala
+            name: gold-payment-velocity-timeseries
+            condition:
+              changesets:
+                includePaths:
+                  - "spark-apps/gold-payment-velocity-timeseries/**"
+            script:
+              - export SBT_PROJECT=gold-payment-velocity-timeseries
+              - cd spark-apps
+              - sbt -batch "gold-payment-velocity-timeseries/test" "gold-payment-velocity-timeseries/assembly"
+
+        - step:
+            <<: *build-scala
+            name: gold-provider-ml-features
+            condition:
+              changesets:
+                includePaths:
+                  - "spark-apps/gold-provider-ml-features/**"
+            script:
+              - export SBT_PROJECT=gold-provider-ml-features
+              - cd spark-apps
+              - sbt -batch "gold-provider-ml-features/test" "gold-provider-ml-features/assembly"
+
+        - step:
+            <<: *build-scala
+            name: maintenance-job
+            condition:
+              changesets:
+                includePaths:
+                  - "spark-apps/maintenance-job/**"
+            script:
+              - export SBT_PROJECT=maintenance-job
+              - cd spark-apps
+              - sbt -batch "maintenance-job/test" "maintenance-job/assembly"
+
+  # ===========================================================================
+  # Custom pipelines — triggered manually (Pipelines ▸ Run pipeline ▸ Custom).
+  # ===========================================================================
+  custom:
+    # -------------------------------------------------------------------------
+    # release-all — build EVERY module unconditionally (no path guards). Use
+    # this before merging a change to a shared library (lakehouse-common or
+    # lakehouse-audit-java), or to produce a full set of artifacts for a tag.
+    # -------------------------------------------------------------------------
+    release-all:
+      - parallel:
+          - step:
+              <<: *build-java
+              name: producer-svc (release)
+              script:
+                - mvn -B -ntp -DskipTests -f services/lakehouse-audit-java/pom.xml install
+                - mvn -B -ntp -f services/producer-svc/pom.xml verify
+          - step:
+              <<: *build-java
+              name: control-plane-api (release)
+              script:
+                - mvn -B -ntp -DskipTests -f services/lakehouse-audit-java/pom.xml install
+                - mvn -B -ntp -f services/control-plane-api/pom.xml verify
+          - step:
+              <<: *build-java
+              name: lakehouse-audit-java (release)
+              script:
+                - mvn -B -ntp -f services/lakehouse-audit-java/pom.xml verify
+          - step:
+              <<: *build-node
+              name: pipeline-status-ui (release)
+          - step:
+              # One shot builds + assembles every Scala sub-project. `test`
+              # and `assembly` with no project prefix fan out across the
+              # aggregate root, so lakehouse-common is compiled once and every
+              # dependent links against the fresh classes.
+              <<: *build-scala
+              name: spark-apps (release — all sub-projects)
+              script:
+                - cd spark-apps
+                - sbt -batch test assembly
+
+    # -------------------------------------------------------------------------
+    # image-publish-all — build + push every container image to $DOCKER_REGISTRY.
+    # PLACEHOLDER: assumes each module's Dockerfile and the build context match
+    # the docker-compose service definitions. Wire real credentials + a tag
+    # strategy (git sha / semver) before relying on this. Requires repository
+    # variables: DOCKER_REGISTRY, DOCKER_USERNAME, DOCKER_PASSWORD.
+    # -------------------------------------------------------------------------
+    image-publish-all:
+      - step:
+          name: docker build + push (all images)
+          image: atlassian/default-image:4
+          services:
+            - docker
+          script:
+            - 'export REGISTRY="${DOCKER_REGISTRY:?set DOCKER_REGISTRY repo variable}"'
+            - 'export TAG="${BITBUCKET_TAG:-${BITBUCKET_COMMIT::12}}"'
+            - echo "${DOCKER_PASSWORD}" | docker login "${REGISTRY}" -u "${DOCKER_USERNAME}" --password-stdin
+            # --- Java services (build context = the service folder) ---------
+            - |
+              for svc in producer-svc control-plane-api; do
+                docker build -t "${REGISTRY}/${svc}:${TAG}" -f "services/${svc}/Dockerfile" "services/${svc}"
+                docker push "${REGISTRY}/${svc}:${TAG}"
+              done
+            # --- UI ----------------------------------------------------------
+            - docker build -t "${REGISTRY}/pipeline-status-ui:${TAG}" -f services/pipeline-status-ui/Dockerfile services/pipeline-status-ui
+            - docker push "${REGISTRY}/pipeline-status-ui:${TAG}"
+            # --- Spark apps (build context = ./spark-apps so each module can
+            #     see its sibling lakehouse-common source) --------------------
+            - |
+              for app in bronze-ingestor \
+                         silver-fhir-practitioner silver-fhir-organization \
+                         silver-fhir-location silver-fhir-practitioner-role \
+                         silver-fhir-endpoint silver-fhir-healthcare-service \
+                         silver-fhir-payment-notice \
+                         gold-provider-360 gold-payment-summary-by-provider-year \
+                         gold-provider-density-by-county-specialty \
+                         gold-payment-velocity-timeseries gold-provider-ml-features \
+                         maintenance-job; do
+                docker build -t "${REGISTRY}/${app}:${TAG}" -f "spark-apps/${app}/Dockerfile" spark-apps
+                docker push "${REGISTRY}/${app}:${TAG}"
+              done
+            # --- maintenance scheduler sidecar (separate Dockerfile) ---------
+            - docker build -t "${REGISTRY}/maintenance-cron:${TAG}" -f spark-apps/maintenance-job/Dockerfile.cron spark-apps
+            - docker push "${REGISTRY}/maintenance-cron:${TAG}"

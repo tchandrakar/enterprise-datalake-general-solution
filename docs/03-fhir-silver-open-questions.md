@@ -1,0 +1,26 @@
+# FHIR Silver — open questions (synthesizer tail only)
+
+> NOTE: The synthesizer agent hit its output token limit. Only the open-questions tail of the unified document was preserved. Authoritative DDLs + Bronze-to-FHIR maps live in `03-fhir-silver-1-nppes-to-fhir.md`, `03-fhir-silver-2-dac-to-fhir.md`, and `03-fhir-silver-3-openpayments-to-fhir.md`. See `03-fhir-silver-INDEX.md` for the table→source cross-reference.
+
+and reversible. Confirm.
+
+10. **DAC vs NPPES address fuzzy match (Jaro-Winkler ≥ 0.92)** — Conservative; will produce duplicate Locations until normalization improves. Tunable via `_dq_flags.dac_address_unmatched=true`. Confirm we iterate normalization over snapshots rather than aggressive merge now.
+11. **Gender mismatch handling** — NPPES legal gender wins; DAC mismatch flagged in `_dq_flags`, not in FHIR. Confirm Silver consumers won't see DAC gender at all.
+
+### From the Open Payments mapping
+12. **Associated products: inlined extensions vs sidecar resource** — Currently inlined as nested-extension array (up to 5). Breaks if CMS expands beyond 5. Alternative: sidecar `silver.fhir_payment_notice_product` referenced via `Reference(MedicationKnowledge|DeviceDefinition)`. Recommend extension-array for v1. Confirm.
+13. **OP recipient with no NPI but Profile_ID** — Should the PaymentNotice pipeline also upsert a stub Practitioner row from OP demographics? Trade-off: cleaner Reference resolution vs polluting Practitioner master with non-NPPES entries. Current design: emit the stub. Confirm.
+14. **paymentStatus terminology binding** — HL7's `paymentstatus` codeset assumes positive payer workflow. We map `Change_Type='Delete'` → `cleared` ("withdrawn") which is semantically wrong. Should we mint a custom CMS code system `http://cms.gov/sunshine-act/payment-status` with `published`/`withdrawn`/`disputed`?
+15. **Currency hardcoded USD** — Safe for OP general payments today; if research payments are added we need to read currency from Bronze. Confirm scope.
+16. **Idempotency hash coverage** — Expanded in Section 11.4 MERGE to include Nature_of_Payment and Form_of_Payment. Sufficient for production, or should it cover all 91 columns?
+17. **Sunshine Act profile publication** — `SunshineActPayment` is a custom profile. Should we publish it to Simplifier.net / a HiLabs IG, or keep it inside the datalake repo as internal-only? Affects external interoperability claims.
+
+### Cross-cutting questions
+18. **Should we run a nightly FHIR conformance scoring job?** Recommended: a Spark batch that pulls a 0.1% sample from each Silver table, runs hapi-fhir validation with full US Core profile pack, and writes a daily scorecard table `silver.fhir_conformance_scores(table, profile, total_sampled, passed, failed, error_breakdown, run_date)`. Lets us catch profile drift before it accumulates.
+19. **Reference dangling tolerance** — FHIR allows logical references (identifier-only) but downstream FHIR servers expect physical references to resolve. Should we add a Silver-tier integrity check ("count of References whose target id does not exist in the target table") as a SLO metric? Recommended: yes; ship as a daily Spark job writing to `silver.fhir_reference_integrity(source_table, source_field, target_type, dangling_count, sample_dangling_refs, run_date)`.
+20. **Versioning vs Iceberg time travel** — `meta.versionId` is application-level versioning. Iceberg also gives us per-table snapshot history via time-travel. Should consumers be allowed to query historical versions via Iceberg `FOR VERSION AS OF` (cheap, no schema change) OR do we need an explicit `silver.fhir_practitioner_history` table that materializes prior versions for FHIR-spec-compliant `Practitioner/_history` semantics? Recommend Iceberg time-travel for v1, materialize history later if any consumer asks.
+21. **Identifier-only references vs full Reference** — Some pipeline outputs (DAC Reference to NPPES Practitioner) populate `reference` AND `identifier`; some only `identifier`. Should there be a global rule "always populate both when the target id is known"? Recommend yes; codify in `MergeBuilder`.
+22. **DLQ replay loop** — Operators correcting Bronze data should be able to mark DLQ rows as "ready to retry", which the transformer ingests via a Kafka-style DLQ-replay topic. Confirm this loop is in scope for the POC or deferred.
+23. **PII / PHI posture** — Silver carries Practitioner names, addresses, phone numbers — non-PHI (provider identity is public per NPPES Public File). No PHI is introduced by DAC or OP. Confirm with privacy review that NPPES Public-File semantics carry through to Silver and downstream consumers can rely on this.
+24. **Soft-delete reaper** — `_is_deleted=true` rows accumulate forever. Should we ship a Bronze-driven hard-delete after N years (e.g., NPPES deactivation > 7 years AND not reactivated)? FHIR servers typically retain deleted resources; HIPAA retention is 6 years. Recommend defer to Gold tier with explicit policy.
+25. **Combined Spark app scaling ceiling** — Section 13.1 notes Payments may eventually need its own app. What is the throughput trigger (rows/sec) at which we split? Recommend: when Payments foreachBatch latency exceeds 15 minutes p95 for 3 consecutive batches, or when the combined-app driver memory exceeds 24 GB sustained.

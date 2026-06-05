@@ -1,0 +1,1100 @@
+{
+  "version": "1.0",
+  "name": "lakehouse-poc",
+  "description": "Static DAG of the streaming lakehouse: drop -> producer-svc -> Kafka -> bronze-ingestor (Iceberg CoW append) -> per-resource silver-fhir-* transformers (FHIR R4 + US Core, MoR MERGE) -> per-mart gold-* transformers (MoR MERGE) -> Trino. One Spark service (and one Iceberg table) per FHIR resource and per gold mart. Nodes are rendered by the pipeline-status-ui; live state is layered in via /pipeline/status. Iceberg catalog is JDBC-on-Postgres (catalog name 'lakehouse', namespaces bronze/silver/gold); object store is MinIO (s3a://warehouse).",
+  "layers": [
+    "source",
+    "ingest",
+    "kafka",
+    "spark_ingest",
+    "bronze",
+    "spark_transform",
+    "silver",
+    "spark_aggregate",
+    "gold",
+    "query"
+  ],
+  "nodes": [
+    {
+      "id": "src.landing",
+      "label": "Landing zone (S3 / disk)",
+      "kind": "source",
+      "layer": "source",
+      "icon": "folder",
+      "datasets": [
+        "nppes",
+        "dac",
+        "open_payments"
+      ],
+      "meta": {
+        "path": "s3a://landing/incoming/ and ./landing/incoming/"
+      }
+    },
+    {
+      "id": "svc.producer-svc",
+      "label": "producer-svc",
+      "kind": "service",
+      "layer": "ingest",
+      "icon": "java",
+      "jobId": "producer-svc",
+      "type": "producer",
+      "containerName": "producer-svc",
+      "sparkUiUrl": "http://localhost:8090",
+      "meta": {
+        "lang": "Java 21",
+        "port": 8090,
+        "purpose": "drop-watcher + REST replay; emits pointer envelopes"
+      }
+    },
+    {
+      "id": "kafka.ingest.events.nppes",
+      "label": "ingest.events.nppes",
+      "kind": "topic",
+      "layer": "kafka",
+      "icon": "kafka",
+      "type": "kafka_topic",
+      "topic": "ingest.events.nppes",
+      "meta": {
+        "partitions": 3,
+        "datasets": [
+          "nppes_npi_monthly",
+          "nppes_othername",
+          "nppes_practice_location",
+          "nppes_endpoint"
+        ]
+      }
+    },
+    {
+      "id": "kafka.ingest.events.dac",
+      "label": "ingest.events.dac",
+      "kind": "topic",
+      "layer": "kafka",
+      "icon": "kafka",
+      "type": "kafka_topic",
+      "topic": "ingest.events.dac",
+      "meta": {
+        "partitions": 3,
+        "datasets": [
+          "dac_national_downloadable"
+        ]
+      }
+    },
+    {
+      "id": "kafka.ingest.events.openpayments",
+      "label": "ingest.events.openpayments",
+      "kind": "topic",
+      "layer": "kafka",
+      "icon": "kafka",
+      "type": "kafka_topic",
+      "topic": "ingest.events.openpayments",
+      "meta": {
+        "partitions": 3,
+        "datasets": [
+          "open_payments_general"
+        ]
+      }
+    },
+    {
+      "id": "spark.bronze-ingestor",
+      "label": "bronze-ingestor",
+      "kind": "spark_streaming",
+      "layer": "spark_ingest",
+      "icon": "spark",
+      "jobId": "bronze-ingestor",
+      "type": "bronze_ingestor",
+      "containerName": "bronze-ingestor",
+      "sparkUiUrl": "http://localhost:4040",
+      "meta": {
+        "engine": "Spark Structured Streaming 3.5.1",
+        "writeMode": "CoW append",
+        "mainClass": "com.hilabs.lakehouse.bronze.BronzeIngestorApp",
+        "consumes": [
+          "ingest.events.nppes",
+          "ingest.events.dac",
+          "ingest.events.openpayments"
+        ]
+      }
+    },
+    {
+      "id": "tbl.bronze.nppes_npi_monthly",
+      "label": "bronze.nppes_npi_monthly",
+      "kind": "table",
+      "layer": "bronze",
+      "icon": "iceberg",
+      "type": "bronze_table",
+      "table": {
+        "namespace": "bronze",
+        "name": "nppes_npi_monthly"
+      },
+      "meta": {
+        "sources": [
+          "nppes_npi_monthly"
+        ],
+        "format": "Iceberg CoW"
+      }
+    },
+    {
+      "id": "tbl.bronze.nppes_othername",
+      "label": "bronze.nppes_othername",
+      "kind": "table",
+      "layer": "bronze",
+      "icon": "iceberg",
+      "type": "bronze_table",
+      "table": {
+        "namespace": "bronze",
+        "name": "nppes_othername"
+      },
+      "meta": {
+        "sources": [
+          "nppes_othername"
+        ],
+        "format": "Iceberg CoW"
+      }
+    },
+    {
+      "id": "tbl.bronze.nppes_practice_location",
+      "label": "bronze.nppes_practice_location",
+      "kind": "table",
+      "layer": "bronze",
+      "icon": "iceberg",
+      "type": "bronze_table",
+      "table": {
+        "namespace": "bronze",
+        "name": "nppes_practice_location"
+      },
+      "meta": {
+        "sources": [
+          "nppes_practice_location"
+        ],
+        "format": "Iceberg CoW"
+      }
+    },
+    {
+      "id": "tbl.bronze.nppes_endpoint",
+      "label": "bronze.nppes_endpoint",
+      "kind": "table",
+      "layer": "bronze",
+      "icon": "iceberg",
+      "type": "bronze_table",
+      "table": {
+        "namespace": "bronze",
+        "name": "nppes_endpoint"
+      },
+      "meta": {
+        "sources": [
+          "nppes_endpoint"
+        ],
+        "format": "Iceberg CoW"
+      }
+    },
+    {
+      "id": "tbl.bronze.dac_national_downloadable",
+      "label": "bronze.dac_national_downloadable",
+      "kind": "table",
+      "layer": "bronze",
+      "icon": "iceberg",
+      "type": "bronze_table",
+      "table": {
+        "namespace": "bronze",
+        "name": "dac_national_downloadable"
+      },
+      "meta": {
+        "sources": [
+          "dac_national_downloadable"
+        ],
+        "format": "Iceberg CoW"
+      }
+    },
+    {
+      "id": "tbl.bronze.open_payments_general",
+      "label": "bronze.open_payments_general",
+      "kind": "table",
+      "layer": "bronze",
+      "icon": "iceberg",
+      "type": "bronze_table",
+      "table": {
+        "namespace": "bronze",
+        "name": "open_payments_general"
+      },
+      "meta": {
+        "sources": [
+          "open_payments_general"
+        ],
+        "format": "Iceberg CoW"
+      }
+    },
+    {
+      "id": "spark.silver-fhir-practitioner",
+      "label": "silver-fhir-practitioner",
+      "kind": "spark_streaming",
+      "layer": "spark_transform",
+      "icon": "spark",
+      "jobId": "silver-fhir-practitioner",
+      "type": "silver_transformer",
+      "containerName": "silver-fhir-practitioner",
+      "sparkUiUrl": "http://localhost:4041",
+      "meta": {
+        "writeMode": "MoR MERGE",
+        "schemaStandard": "FHIR R4 + US Core 6.x",
+        "mainClass": "com.hilabs.lakehouse.silver.SilverFhirPractitioner.Main",
+        "consumes": [
+          "bronze.nppes_npi_monthly",
+          "bronze.nppes_othername",
+          "bronze.dac_national_downloadable"
+        ]
+      }
+    },
+    {
+      "id": "spark.silver-fhir-organization",
+      "label": "silver-fhir-organization",
+      "kind": "spark_streaming",
+      "layer": "spark_transform",
+      "icon": "spark",
+      "jobId": "silver-fhir-organization",
+      "type": "silver_transformer",
+      "containerName": "silver-fhir-organization",
+      "sparkUiUrl": "http://localhost:4042",
+      "meta": {
+        "writeMode": "MoR MERGE",
+        "schemaStandard": "FHIR R4 + US Core 6.x",
+        "mainClass": "com.hilabs.lakehouse.silver.SilverFhirOrganization.Main",
+        "consumes": [
+          "bronze.nppes_npi_monthly",
+          "bronze.open_payments_general",
+          "bronze.dac_national_downloadable"
+        ]
+      }
+    },
+    {
+      "id": "spark.silver-fhir-location",
+      "label": "silver-fhir-location",
+      "kind": "spark_streaming",
+      "layer": "spark_transform",
+      "icon": "spark",
+      "jobId": "silver-fhir-location",
+      "type": "silver_transformer",
+      "containerName": "silver-fhir-location",
+      "sparkUiUrl": "http://localhost:4043",
+      "meta": {
+        "writeMode": "MoR MERGE",
+        "schemaStandard": "FHIR R4 + US Core 6.x",
+        "mainClass": "com.hilabs.lakehouse.silver.SilverFhirLocation.Main",
+        "consumes": [
+          "bronze.nppes_npi_monthly",
+          "bronze.nppes_practice_location"
+        ]
+      }
+    },
+    {
+      "id": "spark.silver-fhir-practitioner-role",
+      "label": "silver-fhir-practitioner-role",
+      "kind": "spark_streaming",
+      "layer": "spark_transform",
+      "icon": "spark",
+      "jobId": "silver-fhir-practitioner-role",
+      "type": "silver_transformer",
+      "containerName": "silver-fhir-practitioner-role",
+      "sparkUiUrl": "http://localhost:4044",
+      "meta": {
+        "writeMode": "MoR MERGE",
+        "schemaStandard": "FHIR R4 + US Core 6.x",
+        "mainClass": "com.hilabs.lakehouse.silver.SilverFhirPractitionerRole",
+        "consumes": [
+          "bronze.nppes_npi_monthly"
+        ]
+      }
+    },
+    {
+      "id": "spark.silver-fhir-endpoint",
+      "label": "silver-fhir-endpoint",
+      "kind": "spark_streaming",
+      "layer": "spark_transform",
+      "icon": "spark",
+      "jobId": "silver-fhir-endpoint",
+      "type": "silver_transformer",
+      "containerName": "silver-fhir-endpoint",
+      "sparkUiUrl": "http://localhost:4045",
+      "meta": {
+        "writeMode": "MoR MERGE",
+        "schemaStandard": "FHIR R4 + US Core 6.x",
+        "mainClass": "com.hilabs.lakehouse.silver.SilverFhirEndpoint.Main",
+        "consumes": [
+          "bronze.nppes_endpoint"
+        ]
+      }
+    },
+    {
+      "id": "spark.silver-fhir-healthcare-service",
+      "label": "silver-fhir-healthcare-service",
+      "kind": "spark_streaming",
+      "layer": "spark_transform",
+      "icon": "spark",
+      "jobId": "silver-fhir-healthcare-service",
+      "type": "silver_transformer",
+      "containerName": "silver-fhir-healthcare-service",
+      "sparkUiUrl": "http://localhost:4046",
+      "meta": {
+        "writeMode": "MoR MERGE",
+        "schemaStandard": "FHIR R4 + US Core 6.x",
+        "mainClass": "com.hilabs.lakehouse.silver.SilverFhirHealthcareService.Main",
+        "consumes": [
+          "bronze.dac_national_downloadable"
+        ]
+      }
+    },
+    {
+      "id": "spark.silver-fhir-payment-notice",
+      "label": "silver-fhir-payment-notice",
+      "kind": "spark_streaming",
+      "layer": "spark_transform",
+      "icon": "spark",
+      "jobId": "silver-fhir-payment-notice",
+      "type": "silver_transformer",
+      "containerName": "silver-fhir-payment-notice",
+      "sparkUiUrl": "http://localhost:4047",
+      "meta": {
+        "writeMode": "MoR MERGE",
+        "schemaStandard": "FHIR R4",
+        "mainClass": "com.hilabs.lakehouse.silver.SilverFhirPaymentNotice.Main",
+        "consumes": [
+          "bronze.open_payments_general"
+        ]
+      }
+    },
+    {
+      "id": "tbl.silver.fhir_practitioner",
+      "label": "silver.fhir_practitioner",
+      "kind": "table",
+      "layer": "silver",
+      "icon": "fhir",
+      "type": "silver_table",
+      "table": {
+        "namespace": "silver",
+        "name": "fhir_practitioner"
+      }
+    },
+    {
+      "id": "tbl.silver.fhir_organization",
+      "label": "silver.fhir_organization",
+      "kind": "table",
+      "layer": "silver",
+      "icon": "fhir",
+      "type": "silver_table",
+      "table": {
+        "namespace": "silver",
+        "name": "fhir_organization"
+      }
+    },
+    {
+      "id": "tbl.silver.fhir_location",
+      "label": "silver.fhir_location",
+      "kind": "table",
+      "layer": "silver",
+      "icon": "fhir",
+      "type": "silver_table",
+      "table": {
+        "namespace": "silver",
+        "name": "fhir_location"
+      }
+    },
+    {
+      "id": "tbl.silver.fhir_practitioner_role",
+      "label": "silver.fhir_practitioner_role",
+      "kind": "table",
+      "layer": "silver",
+      "icon": "fhir",
+      "type": "silver_table",
+      "table": {
+        "namespace": "silver",
+        "name": "fhir_practitioner_role"
+      }
+    },
+    {
+      "id": "tbl.silver.fhir_endpoint",
+      "label": "silver.fhir_endpoint",
+      "kind": "table",
+      "layer": "silver",
+      "icon": "fhir",
+      "type": "silver_table",
+      "table": {
+        "namespace": "silver",
+        "name": "fhir_endpoint"
+      }
+    },
+    {
+      "id": "tbl.silver.fhir_healthcare_service",
+      "label": "silver.fhir_healthcare_service",
+      "kind": "table",
+      "layer": "silver",
+      "icon": "fhir",
+      "type": "silver_table",
+      "table": {
+        "namespace": "silver",
+        "name": "fhir_healthcare_service"
+      }
+    },
+    {
+      "id": "tbl.silver.fhir_payment_notice",
+      "label": "silver.fhir_payment_notice",
+      "kind": "table",
+      "layer": "silver",
+      "icon": "fhir",
+      "type": "silver_table",
+      "table": {
+        "namespace": "silver",
+        "name": "fhir_payment_notice"
+      }
+    },
+    {
+      "id": "spark.gold-provider-360",
+      "label": "gold-provider-360",
+      "kind": "spark_streaming",
+      "layer": "spark_aggregate",
+      "icon": "spark",
+      "jobId": "gold-provider-360",
+      "type": "gold_transformer",
+      "containerName": "gold-provider-360",
+      "sparkUiUrl": "http://localhost:4051",
+      "meta": {
+        "writeMode": "MoR MERGE",
+        "mainClass": "com.hilabs.lakehouse.gold.GoldProvider360.Main",
+        "consumes": [
+          "silver.fhir_practitioner",
+          "silver.fhir_practitioner_role",
+          "silver.fhir_organization",
+          "silver.fhir_location",
+          "silver.fhir_endpoint",
+          "silver.fhir_payment_notice"
+        ]
+      }
+    },
+    {
+      "id": "spark.gold-payment-summary-by-provider-year",
+      "label": "gold-payment-summary-by-provider-year",
+      "kind": "spark_streaming",
+      "layer": "spark_aggregate",
+      "icon": "spark",
+      "jobId": "gold-payment-summary-by-provider-year",
+      "type": "gold_transformer",
+      "containerName": "gold-payment-summary-by-provider-year",
+      "sparkUiUrl": "http://localhost:4052",
+      "meta": {
+        "writeMode": "MoR MERGE",
+        "mainClass": "com.hilabs.lakehouse.gold.GoldPaymentSummaryByProviderYear.Main",
+        "consumes": [
+          "silver.fhir_payment_notice"
+        ]
+      }
+    },
+    {
+      "id": "spark.gold-provider-density-by-county-specialty",
+      "label": "gold-provider-density-by-county-specialty",
+      "kind": "spark_streaming",
+      "layer": "spark_aggregate",
+      "icon": "spark",
+      "jobId": "gold-provider-density-by-county-specialty",
+      "type": "gold_transformer",
+      "containerName": "gold-provider-density-by-county-specialty",
+      "sparkUiUrl": "http://localhost:4053",
+      "meta": {
+        "writeMode": "MoR MERGE",
+        "mainClass": "com.hilabs.lakehouse.gold.GoldProviderDensityByCountySpecialty.Main",
+        "consumes": [
+          "silver.fhir_practitioner_role",
+          "silver.fhir_location"
+        ]
+      }
+    },
+    {
+      "id": "spark.gold-payment-velocity-timeseries",
+      "label": "gold-payment-velocity-timeseries",
+      "kind": "spark_streaming",
+      "layer": "spark_aggregate",
+      "icon": "spark",
+      "jobId": "gold-payment-velocity-timeseries",
+      "type": "gold_transformer",
+      "containerName": "gold-payment-velocity-timeseries",
+      "sparkUiUrl": "http://localhost:4054",
+      "meta": {
+        "writeMode": "MoR MERGE",
+        "mainClass": "com.hilabs.lakehouse.gold.GoldPaymentVelocityTimeseries.Main",
+        "consumes": [
+          "silver.fhir_payment_notice"
+        ]
+      }
+    },
+    {
+      "id": "spark.gold-provider-ml-features",
+      "label": "gold-provider-ml-features",
+      "kind": "spark_streaming",
+      "layer": "spark_aggregate",
+      "icon": "spark",
+      "jobId": "gold-provider-ml-features",
+      "type": "gold_transformer",
+      "containerName": "gold-provider-ml-features",
+      "sparkUiUrl": "http://localhost:4055",
+      "meta": {
+        "writeMode": "MoR MERGE",
+        "mainClass": "com.hilabs.lakehouse.gold.GoldProviderMlFeatures.Main",
+        "consumes": [
+          "silver.fhir_practitioner",
+          "silver.fhir_practitioner_role",
+          "silver.fhir_location",
+          "silver.fhir_healthcare_service",
+          "silver.fhir_endpoint",
+          "silver.fhir_payment_notice"
+        ]
+      }
+    },
+    {
+      "id": "tbl.gold.provider_360",
+      "label": "gold.provider_360",
+      "kind": "table",
+      "layer": "gold",
+      "icon": "iceberg",
+      "type": "gold_table",
+      "table": {
+        "namespace": "gold",
+        "name": "provider_360"
+      }
+    },
+    {
+      "id": "tbl.gold.payment_summary_by_provider_year",
+      "label": "gold.payment_summary_by_provider_year",
+      "kind": "table",
+      "layer": "gold",
+      "icon": "iceberg",
+      "type": "gold_table",
+      "table": {
+        "namespace": "gold",
+        "name": "payment_summary_by_provider_year"
+      }
+    },
+    {
+      "id": "tbl.gold.provider_density_by_county_specialty",
+      "label": "gold.provider_density_by_county_specialty",
+      "kind": "table",
+      "layer": "gold",
+      "icon": "iceberg",
+      "type": "gold_table",
+      "table": {
+        "namespace": "gold",
+        "name": "provider_density_by_county_specialty"
+      }
+    },
+    {
+      "id": "tbl.gold.payment_velocity_timeseries",
+      "label": "gold.payment_velocity_timeseries",
+      "kind": "table",
+      "layer": "gold",
+      "icon": "iceberg",
+      "type": "gold_table",
+      "table": {
+        "namespace": "gold",
+        "name": "payment_velocity_timeseries"
+      }
+    },
+    {
+      "id": "tbl.gold.provider_ml_features",
+      "label": "gold.provider_ml_features",
+      "kind": "table",
+      "layer": "gold",
+      "icon": "iceberg",
+      "type": "gold_table",
+      "table": {
+        "namespace": "gold",
+        "name": "provider_ml_features"
+      }
+    },
+    {
+      "id": "svc.trino",
+      "label": "Trino",
+      "kind": "query",
+      "layer": "query",
+      "icon": "trino",
+      "type": "trino",
+      "meta": {
+        "version": "443",
+        "port": 8085,
+        "catalog": "lakehouse"
+      }
+    },
+    {
+      "id": "spark.config-transformer",
+      "label": "config-transformer",
+      "kind": "spark_batch",
+      "layer": "spark_aggregate",
+      "icon": "spark",
+      "jobId": "config-transformer",
+      "type": "gold_transformer",
+      "containerName": "config-transformer",
+      "sparkUiUrl": "http://localhost:4060",
+      "meta": {
+        "writeMode": "MoR MERGE (batch recompute)",
+        "engine": "metadata-driven (transform_definition)",
+        "consumes": [
+          "silver.fhir_practitioner",
+          "silver.fhir_practitioner_role",
+          "silver.fhir_organization",
+          "silver.fhir_location",
+          "silver.fhir_endpoint",
+          "silver.fhir_payment_notice"
+        ]
+      }
+    },
+    {
+      "id": "tbl.gold.practitioner_mart",
+      "label": "gold.practitioner_mart",
+      "kind": "table",
+      "layer": "gold",
+      "icon": "iceberg",
+      "type": "gold_table",
+      "table": {
+        "namespace": "gold",
+        "name": "practitioner_mart"
+      }
+    },
+    {
+      "id": "tbl.gold.practitioner_role_mart",
+      "label": "gold.practitioner_role_mart",
+      "kind": "table",
+      "layer": "gold",
+      "icon": "iceberg",
+      "type": "gold_table",
+      "table": {
+        "namespace": "gold",
+        "name": "practitioner_role_mart"
+      }
+    },
+    {
+      "id": "tbl.gold.organization_mart",
+      "label": "gold.organization_mart",
+      "kind": "table",
+      "layer": "gold",
+      "icon": "iceberg",
+      "type": "gold_table",
+      "table": {
+        "namespace": "gold",
+        "name": "organization_mart"
+      }
+    },
+    {
+      "id": "tbl.gold.location_mart",
+      "label": "gold.location_mart",
+      "kind": "table",
+      "layer": "gold",
+      "icon": "iceberg",
+      "type": "gold_table",
+      "table": {
+        "namespace": "gold",
+        "name": "location_mart"
+      }
+    },
+    {
+      "id": "tbl.gold.endpoint_mart",
+      "label": "gold.endpoint_mart",
+      "kind": "table",
+      "layer": "gold",
+      "icon": "iceberg",
+      "type": "gold_table",
+      "table": {
+        "namespace": "gold",
+        "name": "endpoint_mart"
+      }
+    },
+    {
+      "id": "tbl.gold.payment_notice_mart",
+      "label": "gold.payment_notice_mart",
+      "kind": "table",
+      "layer": "gold",
+      "icon": "iceberg",
+      "type": "gold_table",
+      "table": {
+        "namespace": "gold",
+        "name": "payment_notice_mart"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e.landing.producer",
+      "source": "src.landing",
+      "target": "svc.producer-svc"
+    },
+    {
+      "id": "e.producer.kafka_nppes",
+      "source": "svc.producer-svc",
+      "target": "kafka.ingest.events.nppes"
+    },
+    {
+      "id": "e.producer.kafka_dac",
+      "source": "svc.producer-svc",
+      "target": "kafka.ingest.events.dac"
+    },
+    {
+      "id": "e.producer.kafka_op",
+      "source": "svc.producer-svc",
+      "target": "kafka.ingest.events.openpayments"
+    },
+    {
+      "id": "e.kafka_nppes.bronze_ingestor",
+      "source": "kafka.ingest.events.nppes",
+      "target": "spark.bronze-ingestor"
+    },
+    {
+      "id": "e.kafka_dac.bronze_ingestor",
+      "source": "kafka.ingest.events.dac",
+      "target": "spark.bronze-ingestor"
+    },
+    {
+      "id": "e.kafka_op.bronze_ingestor",
+      "source": "kafka.ingest.events.openpayments",
+      "target": "spark.bronze-ingestor"
+    },
+    {
+      "id": "e.bronze_ingestor.nppes_npi_monthly",
+      "source": "spark.bronze-ingestor",
+      "target": "tbl.bronze.nppes_npi_monthly"
+    },
+    {
+      "id": "e.bronze_ingestor.nppes_othername",
+      "source": "spark.bronze-ingestor",
+      "target": "tbl.bronze.nppes_othername"
+    },
+    {
+      "id": "e.bronze_ingestor.nppes_practice_location",
+      "source": "spark.bronze-ingestor",
+      "target": "tbl.bronze.nppes_practice_location"
+    },
+    {
+      "id": "e.bronze_ingestor.nppes_endpoint",
+      "source": "spark.bronze-ingestor",
+      "target": "tbl.bronze.nppes_endpoint"
+    },
+    {
+      "id": "e.bronze_ingestor.dac",
+      "source": "spark.bronze-ingestor",
+      "target": "tbl.bronze.dac_national_downloadable"
+    },
+    {
+      "id": "e.bronze_ingestor.op",
+      "source": "spark.bronze-ingestor",
+      "target": "tbl.bronze.open_payments_general"
+    },
+    {
+      "id": "e.bronze_npi.silver_practitioner",
+      "source": "tbl.bronze.nppes_npi_monthly",
+      "target": "spark.silver-fhir-practitioner"
+    },
+    {
+      "id": "e.bronze_othername.silver_practitioner",
+      "source": "tbl.bronze.nppes_othername",
+      "target": "spark.silver-fhir-practitioner"
+    },
+    {
+      "id": "e.bronze_dac.silver_practitioner",
+      "source": "tbl.bronze.dac_national_downloadable",
+      "target": "spark.silver-fhir-practitioner"
+    },
+    {
+      "id": "e.bronze_npi.silver_organization",
+      "source": "tbl.bronze.nppes_npi_monthly",
+      "target": "spark.silver-fhir-organization"
+    },
+    {
+      "id": "e.bronze_op.silver_organization",
+      "source": "tbl.bronze.open_payments_general",
+      "target": "spark.silver-fhir-organization"
+    },
+    {
+      "id": "e.bronze_dac.silver_organization",
+      "source": "tbl.bronze.dac_national_downloadable",
+      "target": "spark.silver-fhir-organization"
+    },
+    {
+      "id": "e.bronze_npi.silver_location",
+      "source": "tbl.bronze.nppes_npi_monthly",
+      "target": "spark.silver-fhir-location"
+    },
+    {
+      "id": "e.bronze_pracloc.silver_location",
+      "source": "tbl.bronze.nppes_practice_location",
+      "target": "spark.silver-fhir-location"
+    },
+    {
+      "id": "e.bronze_npi.silver_practitioner_role",
+      "source": "tbl.bronze.nppes_npi_monthly",
+      "target": "spark.silver-fhir-practitioner-role"
+    },
+    {
+      "id": "e.bronze_endpoint.silver_endpoint",
+      "source": "tbl.bronze.nppes_endpoint",
+      "target": "spark.silver-fhir-endpoint"
+    },
+    {
+      "id": "e.bronze_dac.silver_healthcare_service",
+      "source": "tbl.bronze.dac_national_downloadable",
+      "target": "spark.silver-fhir-healthcare-service"
+    },
+    {
+      "id": "e.bronze_op.silver_payment_notice",
+      "source": "tbl.bronze.open_payments_general",
+      "target": "spark.silver-fhir-payment-notice"
+    },
+    {
+      "id": "e.silver_practitioner.tbl",
+      "source": "spark.silver-fhir-practitioner",
+      "target": "tbl.silver.fhir_practitioner"
+    },
+    {
+      "id": "e.silver_organization.tbl",
+      "source": "spark.silver-fhir-organization",
+      "target": "tbl.silver.fhir_organization"
+    },
+    {
+      "id": "e.silver_location.tbl",
+      "source": "spark.silver-fhir-location",
+      "target": "tbl.silver.fhir_location"
+    },
+    {
+      "id": "e.silver_practitioner_role.tbl",
+      "source": "spark.silver-fhir-practitioner-role",
+      "target": "tbl.silver.fhir_practitioner_role"
+    },
+    {
+      "id": "e.silver_endpoint.tbl",
+      "source": "spark.silver-fhir-endpoint",
+      "target": "tbl.silver.fhir_endpoint"
+    },
+    {
+      "id": "e.silver_healthcare_service.tbl",
+      "source": "spark.silver-fhir-healthcare-service",
+      "target": "tbl.silver.fhir_healthcare_service"
+    },
+    {
+      "id": "e.silver_payment_notice.tbl",
+      "source": "spark.silver-fhir-payment-notice",
+      "target": "tbl.silver.fhir_payment_notice"
+    },
+    {
+      "id": "e.silver_practitioner.gold_360",
+      "source": "tbl.silver.fhir_practitioner",
+      "target": "spark.gold-provider-360"
+    },
+    {
+      "id": "e.silver_practitioner_role.gold_360",
+      "source": "tbl.silver.fhir_practitioner_role",
+      "target": "spark.gold-provider-360"
+    },
+    {
+      "id": "e.silver_organization.gold_360",
+      "source": "tbl.silver.fhir_organization",
+      "target": "spark.gold-provider-360"
+    },
+    {
+      "id": "e.silver_location.gold_360",
+      "source": "tbl.silver.fhir_location",
+      "target": "spark.gold-provider-360"
+    },
+    {
+      "id": "e.silver_endpoint.gold_360",
+      "source": "tbl.silver.fhir_endpoint",
+      "target": "spark.gold-provider-360"
+    },
+    {
+      "id": "e.silver_payment_notice.gold_360",
+      "source": "tbl.silver.fhir_payment_notice",
+      "target": "spark.gold-provider-360"
+    },
+    {
+      "id": "e.silver_payment_notice.gold_payment_summary",
+      "source": "tbl.silver.fhir_payment_notice",
+      "target": "spark.gold-payment-summary-by-provider-year"
+    },
+    {
+      "id": "e.silver_practitioner_role.gold_density",
+      "source": "tbl.silver.fhir_practitioner_role",
+      "target": "spark.gold-provider-density-by-county-specialty"
+    },
+    {
+      "id": "e.silver_location.gold_density",
+      "source": "tbl.silver.fhir_location",
+      "target": "spark.gold-provider-density-by-county-specialty"
+    },
+    {
+      "id": "e.silver_payment_notice.gold_velocity",
+      "source": "tbl.silver.fhir_payment_notice",
+      "target": "spark.gold-payment-velocity-timeseries"
+    },
+    {
+      "id": "e.silver_practitioner.gold_ml",
+      "source": "tbl.silver.fhir_practitioner",
+      "target": "spark.gold-provider-ml-features"
+    },
+    {
+      "id": "e.silver_practitioner_role.gold_ml",
+      "source": "tbl.silver.fhir_practitioner_role",
+      "target": "spark.gold-provider-ml-features"
+    },
+    {
+      "id": "e.silver_location.gold_ml",
+      "source": "tbl.silver.fhir_location",
+      "target": "spark.gold-provider-ml-features"
+    },
+    {
+      "id": "e.silver_healthcare_service.gold_ml",
+      "source": "tbl.silver.fhir_healthcare_service",
+      "target": "spark.gold-provider-ml-features"
+    },
+    {
+      "id": "e.silver_endpoint.gold_ml",
+      "source": "tbl.silver.fhir_endpoint",
+      "target": "spark.gold-provider-ml-features"
+    },
+    {
+      "id": "e.silver_payment_notice.gold_ml",
+      "source": "tbl.silver.fhir_payment_notice",
+      "target": "spark.gold-provider-ml-features"
+    },
+    {
+      "id": "e.gold_360.trino",
+      "source": "tbl.gold.provider_360",
+      "target": "svc.trino"
+    },
+    {
+      "id": "e.gold_payment_summary.trino",
+      "source": "tbl.gold.payment_summary_by_provider_year",
+      "target": "svc.trino"
+    },
+    {
+      "id": "e.gold_density.trino",
+      "source": "tbl.gold.provider_density_by_county_specialty",
+      "target": "svc.trino"
+    },
+    {
+      "id": "e.gold_velocity.trino",
+      "source": "tbl.gold.payment_velocity_timeseries",
+      "target": "svc.trino"
+    },
+    {
+      "id": "e.gold_ml_features.trino",
+      "source": "tbl.gold.provider_ml_features",
+      "target": "svc.trino"
+    },
+    {
+      "id": "e.goldout.1",
+      "source": "spark.gold-provider-360",
+      "target": "tbl.gold.provider_360"
+    },
+    {
+      "id": "e.goldout.2",
+      "source": "spark.gold-payment-summary-by-provider-year",
+      "target": "tbl.gold.payment_summary_by_provider_year"
+    },
+    {
+      "id": "e.goldout.3",
+      "source": "spark.gold-provider-density-by-county-specialty",
+      "target": "tbl.gold.provider_density_by_county_specialty"
+    },
+    {
+      "id": "e.goldout.4",
+      "source": "spark.gold-payment-velocity-timeseries",
+      "target": "tbl.gold.payment_velocity_timeseries"
+    },
+    {
+      "id": "e.goldout.5",
+      "source": "spark.gold-provider-ml-features",
+      "target": "tbl.gold.provider_ml_features"
+    },
+    {
+      "id": "e.ct.in.practitioner_mart",
+      "source": "tbl.silver.fhir_practitioner",
+      "target": "spark.config-transformer"
+    },
+    {
+      "id": "e.ct.out.practitioner_mart",
+      "source": "spark.config-transformer",
+      "target": "tbl.gold.practitioner_mart"
+    },
+    {
+      "id": "e.ct.trino.practitioner_mart",
+      "source": "tbl.gold.practitioner_mart",
+      "target": "svc.trino"
+    },
+    {
+      "id": "e.ct.in.practitioner_role_mart",
+      "source": "tbl.silver.fhir_practitioner_role",
+      "target": "spark.config-transformer"
+    },
+    {
+      "id": "e.ct.out.practitioner_role_mart",
+      "source": "spark.config-transformer",
+      "target": "tbl.gold.practitioner_role_mart"
+    },
+    {
+      "id": "e.ct.trino.practitioner_role_mart",
+      "source": "tbl.gold.practitioner_role_mart",
+      "target": "svc.trino"
+    },
+    {
+      "id": "e.ct.in.organization_mart",
+      "source": "tbl.silver.fhir_organization",
+      "target": "spark.config-transformer"
+    },
+    {
+      "id": "e.ct.out.organization_mart",
+      "source": "spark.config-transformer",
+      "target": "tbl.gold.organization_mart"
+    },
+    {
+      "id": "e.ct.trino.organization_mart",
+      "source": "tbl.gold.organization_mart",
+      "target": "svc.trino"
+    },
+    {
+      "id": "e.ct.in.location_mart",
+      "source": "tbl.silver.fhir_location",
+      "target": "spark.config-transformer"
+    },
+    {
+      "id": "e.ct.out.location_mart",
+      "source": "spark.config-transformer",
+      "target": "tbl.gold.location_mart"
+    },
+    {
+      "id": "e.ct.trino.location_mart",
+      "source": "tbl.gold.location_mart",
+      "target": "svc.trino"
+    },
+    {
+      "id": "e.ct.in.endpoint_mart",
+      "source": "tbl.silver.fhir_endpoint",
+      "target": "spark.config-transformer"
+    },
+    {
+      "id": "e.ct.out.endpoint_mart",
+      "source": "spark.config-transformer",
+      "target": "tbl.gold.endpoint_mart"
+    },
+    {
+      "id": "e.ct.trino.endpoint_mart",
+      "source": "tbl.gold.endpoint_mart",
+      "target": "svc.trino"
+    },
+    {
+      "id": "e.ct.in.payment_notice_mart",
+      "source": "tbl.silver.fhir_payment_notice",
+      "target": "spark.config-transformer"
+    },
+    {
+      "id": "e.ct.out.payment_notice_mart",
+      "source": "spark.config-transformer",
+      "target": "tbl.gold.payment_notice_mart"
+    },
+    {
+      "id": "e.ct.trino.payment_notice_mart",
+      "source": "tbl.gold.payment_notice_mart",
+      "target": "svc.trino"
+    }
+  ]
+}

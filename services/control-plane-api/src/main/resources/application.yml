@@ -1,0 +1,292 @@
+# =========================================================
+#  control-plane-api — default config (local dev)
+#  Overridden by application-docker.yml inside the container.
+# =========================================================
+
+server:
+  port: ${SERVER_PORT:8086}
+  shutdown: graceful
+  netty:
+    connection-timeout: 10s
+    idle-timeout: 30s
+
+spring:
+  application:
+    name: control-plane-api
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+      indent-output: false
+    default-property-inclusion: non_null
+  webflux:
+    base-path: /
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+      base-path: /actuator
+  endpoint:
+    health:
+      show-details: when-authorized
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: true
+    git:
+      mode: full
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+springdoc:
+  api-docs:
+    path: /api/openapi
+  swagger-ui:
+    path: /api/swagger-ui.html
+    operations-sorter: alpha
+    tags-sorter: alpha
+  packages-to-scan: com.hilabs.lakehouse.control.web
+
+# =========================================================
+#  Iceberg JDBC catalog
+# =========================================================
+iceberg:
+  catalog:
+    name: ${SPARK_CATALOG_NAME:lakehouse}
+    jdbc:
+      url: ${SPARK_CATALOG_JDBC_URL:jdbc:postgresql://localhost:5432/iceberg_catalog}
+      user: ${SPARK_CATALOG_JDBC_USER:iceberg}
+      password: ${SPARK_CATALOG_JDBC_PASSWORD:iceberg_change_me}
+    warehouse: ${SPARK_CATALOG_WAREHOUSE:s3a://warehouse/}
+    s3:
+      endpoint: ${S3_ENDPOINT:http://localhost:9000}
+      access-key: ${S3_ACCESS_KEY:minio_admin}
+      secret-key: ${S3_SECRET_KEY:minio_admin_password_change_me}
+      region: ${S3_REGION:us-east-1}
+      path-style-access: ${S3_PATH_STYLE_ACCESS:true}
+
+# =========================================================
+#  Trino — interactive SQL
+# =========================================================
+trino:
+  jdbc:
+    url: ${TRINO_JDBC_URL:jdbc:trino://localhost:8085/lakehouse}
+    user: ${TRINO_USER:admin}
+    password: ${TRINO_PASSWORD:}
+    catalog: ${TRINO_CATALOG:lakehouse}
+    default-schema: ${TRINO_DEFAULT_SCHEMA:bronze}
+  pool:
+    maximum-size: 10
+    connection-timeout-ms: 10000
+    idle-timeout-ms: 60000
+  query:
+    default-limit: 1000
+    max-limit: 100000
+    default-timeout-ms: 30000
+
+# =========================================================
+#  Kafka
+# =========================================================
+kafka:
+  bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+  topics:
+    nppes: ${KAFKA_TOPIC_NPPES:ingest.events.nppes}
+    dac: ${KAFKA_TOPIC_DAC:ingest.events.dac}
+    openpayments: ${KAFKA_TOPIC_OPENPAYMENTS:ingest.events.openpayments}
+  admin:
+    request-timeout-ms: 10000
+  peek:
+    poll-timeout-ms: 1500
+    max-records: 50
+
+# =========================================================
+#  Spark Master REST (the standalone master submit API)
+# =========================================================
+spark:
+  master:
+    url: ${SPARK_MASTER_REST_URL:http://localhost:6066}
+    web-ui: ${SPARK_MASTER_WEB_UI:http://localhost:8080}
+    timeout-ms: 8000
+
+# =========================================================
+#  Producer service (for ingestion replay)
+# =========================================================
+producer:
+  base-url: ${PRODUCER_SVC_URL:http://localhost:8090}
+  replay-path: /api/v1/replay
+  pending-path: /api/v1/pending
+  timeout-ms: 10000
+
+# =========================================================
+#  Control-plane meta DB (legacy: Spark job_runs / health cache)
+#  NOTE: job-lifecycle, replay and batch-history audit now go to the
+#  standard `audit` schema via lakehouse-audit-java (see `audit:` below).
+#  This DB is retained only for the Spark job_runs / service_health_cache
+#  bookkeeping that predates the unified audit schema.
+# =========================================================
+control-plane:
+  db:
+    url: ${CONTROL_PLANE_DB_URL:jdbc:postgresql://localhost:5432/control_plane}
+    user: ${CONTROL_PLANE_DB_USER:control_plane}
+    password: ${CONTROL_PLANE_DB_PASSWORD:control_plane_change_me}
+    pool:
+      maximum-size: 5
+
+# =========================================================
+#  Unified audit sink (lakehouse-audit-java -> Postgres `audit` schema,
+#  database audit_log). Shared with the Scala Spark apps. Blank url ⇒
+#  AuditService degrades to a logged no-op and the control plane still runs.
+# =========================================================
+audit:
+  jdbc:
+    url: ${AUDIT_JDBC_URL:jdbc:postgresql://localhost:5432/audit_log}
+    user: ${AUDIT_JDBC_USER:audit}
+    password: ${AUDIT_JDBC_PASSWORD:audit_change_me}
+  pool-size: ${AUDIT_POOL_SIZE:3}
+  enabled: ${AUDIT_ENABLED:true}
+  # Which audit service_name the control plane reads batch_history/errors under by
+  # default for a topology node that has no explicit mapping. Spark apps write
+  # batch_history under their Spark app name (= the job id in jobs.registry).
+  default-read-service: ${AUDIT_DEFAULT_READ_SERVICE:}
+
+# =========================================================
+#  Landing zone (for /ingest/pending fallback)
+# =========================================================
+landing:
+  incoming-dir: ${LANDING_INCOMING_DIR:./landing/incoming}
+  processed-dir: ${LANDING_PROCESSED_DIR:./landing/_processed}
+  failed-dir: ${LANDING_FAILED_DIR:./landing/_failed}
+
+# =========================================================
+#  Streaming-job registry — names match Spark app.name
+#  used by spark-submit on the worker. Order = topology order.
+# =========================================================
+jobs:
+  registry:
+    - id: producer-svc
+      name: producer-svc
+      kind: SERVICE
+      description: "Java drop-watcher + REST replay endpoint"
+    - id: bronze-ingestor
+      name: bronze-ingestor
+      kind: SPARK_STREAMING
+      mainClass: com.hilabs.lakehouse.bronze.BronzeIngestorApp
+      description: "Consumes all 3 ingest topics; writes bronze.* CoW append"
+
+    # ---- Silver: one Spark service / Iceberg table per FHIR resource (MoR MERGE)
+    - id: silver-fhir-practitioner
+      name: silver-fhir-practitioner
+      kind: SPARK_STREAMING
+      mainClass: com.hilabs.lakehouse.silver.SilverFhirPractitioner.Main
+      description: "Bronze NPPES/DAC -> silver.fhir_practitioner (US Core); MoR MERGE"
+    - id: silver-fhir-organization
+      name: silver-fhir-organization
+      kind: SPARK_STREAMING
+      mainClass: com.hilabs.lakehouse.silver.SilverFhirOrganization.Main
+      description: "Bronze NPPES/OpenPayments/DAC -> silver.fhir_organization (US Core); MoR MERGE"
+    - id: silver-fhir-location
+      name: silver-fhir-location
+      kind: SPARK_STREAMING
+      mainClass: com.hilabs.lakehouse.silver.SilverFhirLocation.Main
+      description: "Bronze NPPES -> silver.fhir_location (US Core); MoR MERGE"
+    - id: silver-fhir-practitioner-role
+      name: silver-fhir-practitioner-role
+      kind: SPARK_STREAMING
+      mainClass: com.hilabs.lakehouse.silver.SilverFhirPractitionerRole
+      description: "Bronze NPPES (+silver) -> silver.fhir_practitioner_role (US Core); MoR MERGE"
+    - id: silver-fhir-endpoint
+      name: silver-fhir-endpoint
+      kind: SPARK_STREAMING
+      mainClass: com.hilabs.lakehouse.silver.SilverFhirEndpoint.Main
+      description: "Bronze NPPES endpoint -> silver.fhir_endpoint (US Core); MoR MERGE"
+    - id: silver-fhir-healthcare-service
+      name: silver-fhir-healthcare-service
+      kind: SPARK_STREAMING
+      mainClass: com.hilabs.lakehouse.silver.SilverFhirHealthcareService.Main
+      description: "Bronze DAC -> silver.fhir_healthcare_service (US Core); MoR MERGE"
+    - id: silver-fhir-payment-notice
+      name: silver-fhir-payment-notice
+      kind: SPARK_STREAMING
+      mainClass: com.hilabs.lakehouse.silver.SilverFhirPaymentNotice.Main
+      description: "Bronze OpenPayments -> silver.fhir_payment_notice; MoR MERGE"
+
+    # ---- Gold: one Spark service / Iceberg mart per use case (MoR MERGE)
+    - id: gold-provider-360
+      name: gold-provider-360
+      kind: SPARK_STREAMING
+      mainClass: com.hilabs.lakehouse.gold.GoldProvider360.Main
+      description: "Silver FHIR -> gold.provider_360 (single-pane provider mart); MoR MERGE"
+    - id: gold-payment-summary-by-provider-year
+      name: gold-payment-summary-by-provider-year
+      kind: SPARK_STREAMING
+      mainClass: com.hilabs.lakehouse.gold.GoldPaymentSummaryByProviderYear.Main
+      description: "Silver FHIR -> gold.payment_summary_by_provider_year; MoR MERGE"
+    - id: gold-provider-density-by-county-specialty
+      name: gold-provider-density-by-county-specialty
+      kind: SPARK_STREAMING
+      mainClass: com.hilabs.lakehouse.gold.GoldProviderDensityByCountySpecialty.Main
+      description: "Silver FHIR -> gold.provider_density_by_county_specialty; MoR MERGE"
+    - id: gold-payment-velocity-timeseries
+      name: gold-payment-velocity-timeseries
+      kind: SPARK_STREAMING
+      mainClass: com.hilabs.lakehouse.gold.GoldPaymentVelocityTimeseries.Main
+      description: "Silver FHIR -> gold.payment_velocity_timeseries; MoR MERGE"
+    - id: gold-provider-ml-features
+      name: gold-provider-ml-features
+      kind: SPARK_STREAMING
+      mainClass: com.hilabs.lakehouse.gold.GoldProviderMlFeatures.Main
+      description: "Silver FHIR -> gold.provider_ml_features; MoR MERGE"
+
+    # ---- Iceberg housekeeping (on-demand batch)
+    - id: maintenance-job
+      name: maintenance-job
+      kind: SPARK_BATCH
+      mainClass: com.hilabs.lakehouse.maintenance.MaintenanceJobApp
+      description: "Iceberg expire-snapshots / rewrite-data-files / remove-orphan-files"
+
+# =========================================================
+#  Static DAG topology (classpath JSON file)
+# =========================================================
+topology:
+  resource: classpath:topology.json
+  refresh-seconds: 60
+
+# =========================================================
+#  Metrics ring-buffer (filled by Spark progress POSTs)
+# =========================================================
+metrics:
+  ring-buffer:
+    capacity-per-node: 720    # 720 samples * 5s = 1 hour
+  default-window-minutes: 15
+
+# =========================================================
+#  CORS for the UI
+# =========================================================
+cors:
+  allowed-origins:
+    - http://localhost:5173
+    - http://localhost:3000
+    - http://localhost
+    - "${VITE_CONTROL_PLANE_UI_ORIGIN:http://localhost:5173}"
+  allowed-methods: [GET, POST, PUT, DELETE, OPTIONS, PATCH]
+  allowed-headers: ["*"]
+  exposed-headers: [Location, X-Total-Count]
+  allow-credentials: false
+  max-age: 3600
+
+# =========================================================
+#  Logging
+# =========================================================
+logging:
+  level:
+    root: ${LOG_LEVEL_ROOT:INFO}
+    com.hilabs.lakehouse: ${LOG_LEVEL_APP:DEBUG}
+    org.apache.iceberg: WARN
+    io.trino: WARN
+    org.apache.kafka: WARN
+    reactor.netty.http.client: INFO

@@ -1,0 +1,12 @@
+# sbt / Scala build artifacts
+target/
+project/target/
+project/project/
+.bsp/
+
+# IDE
+.idea/
+.metals/
+.bloop/
+*.class
+*.log

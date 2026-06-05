@@ -1,0 +1,65 @@
+# =============================================================================
+# .gitattributes — datalake-poc
+# =============================================================================
+# Normalises line endings, marks binaries so Git never tries to diff/merge or
+# CRLF-mangle them, and tunes GitHub/Bitbucket "Linguist" language stats so the
+# repo is reported as the Scala/Java/JS project it is (not a pile of vendored
+# JS or generated docs).
+# =============================================================================
+
+# ---- Default: let Git decide text vs binary, and store text as LF in the repo.
+#      Working-copy checkout still honours core.autocrlf on Windows.
+* text=auto eol=lf
+
+# ---- Force LF for files that MUST stay LF regardless of platform -------------
+*.sh          text eol=lf
+*.bash        text eol=lf
+Dockerfile*   text eol=lf
+*.scala       text eol=lf
+*.sbt         text eol=lf
+*.java        text eol=lf
+*.js          text eol=lf
+*.jsx         text eol=lf
+*.ts          text eol=lf
+*.tsx         text eol=lf
+*.json        text eol=lf
+*.yml         text eol=lf
+*.yaml        text eol=lf
+*.xml         text eol=lf
+*.sql         text eol=lf
+*.conf        text eol=lf
+*.properties  text eol=lf
+*.md          text eol=lf
+
+# ---- CRLF where the format/tooling expects it -------------------------------
+*.bat         text eol=crlf
+*.cmd         text eol=crlf
+
+# ---- Binary assets: never diff, never EOL-normalise -------------------------
+*.woff2  binary
+*.woff   binary
+*.wasm   binary
+*.zip    binary
+*.jar    binary
+*.gz     binary
+*.tgz    binary
+*.parquet binary
+*.avro   binary
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.gif    binary
+*.ico    binary
+*.pdf    binary
+
+# ---- Linguist: keep language stats honest -----------------------------------
+# Vendored / third-party code — excluded from language stats.
+services/pipeline-status-ui/node_modules/**  linguist-vendored
+**/node_modules/**                           linguist-vendored
+**/dist/**                                    linguist-generated
+**/target/**                                  linguist-generated
+services/pipeline-status-ui/package-lock.json linguist-generated
+
+# Documentation — counted as docs, not as a programming language.
+docs/*.md     linguist-documentation
+*.md          linguist-documentation

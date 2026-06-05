@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  silver-fhir-payment-notice logback config.
+
+  Spark configures log4j for its own internals; we keep our SLF4J bridge on
+  logback so com.hilabs.lakehouse.* logging emits a consistent format the docker
+  driver can collect. Override at deploy time with:
+    -Dlogback.configurationFile=/opt/lakehouse/logback.xml
+-->
+<configuration>
+
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <!-- Async wrapper so per-batch MERGE logging never blocks the driver on a
+       slow stdout pipe (e.g. when docker logs are being shipped). -->
+  <appender name="ASYNC_STDOUT" class="ch.qos.logback.classic.AsyncAppender">
+    <queueSize>2048</queueSize>
+    <discardingThreshold>0</discardingThreshold>
+    <neverBlock>true</neverBlock>
+    <appender-ref ref="STDOUT"/>
+  </appender>
+
+  <logger name="com.hilabs.lakehouse.silver" level="INFO"/>
+  <logger name="com.hilabs.lakehouse"        level="INFO"/>
+
+  <!-- Quiet the noisy third-party traces by default. -->
+  <logger name="org.apache.spark"         level="WARN"/>
+  <logger name="org.apache.iceberg"       level="WARN"/>
+  <logger name="org.apache.hadoop"        level="WARN"/>
+  <logger name="org.sparkproject.jetty"   level="WARN"/>
+  <logger name="io.netty"                 level="WARN"/>
+  <logger name="org.apache.kafka"         level="WARN"/>
+  <logger name="com.zaxxer.hikari"        level="WARN"/>
+
+  <root level="INFO">
+    <appender-ref ref="ASYNC_STDOUT"/>
+  </root>
+
+</configuration>

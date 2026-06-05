@@ -1,0 +1,22 @@
+# =============================================================================
+# maintenance-job schedule (supercronic, UTC).
+#
+# Cadence:
+#   * every 4h        - compact only (rewrite_data_files)
+#   * daily 02:00     - expire snapshots + remove orphan files
+#   * weekly Sun 03:00 - rewrite_manifests
+#
+# Format:  m  h  dom  mon  dow  command
+#
+# Each line invokes /opt/lakehouse/bin/run-maintenance.sh with a distinct
+# --ops list; the script forwards everything as positional args to spark-submit.
+# =============================================================================
+
+# Every 4 hours - compaction only. Safe to run frequently.
+0  */4 *  *  *  /opt/lakehouse/bin/run-maintenance.sh --ops compact,rewrite-deletes --tables ".*" --older-than 4h
+
+# Daily 02:00 UTC - snapshot expiry + orphan-file cleanup.
+0  2   *  *  *  /opt/lakehouse/bin/run-maintenance.sh --ops expire,orphan --tables ".*" --older-than 7d
+
+# Weekly Sunday 03:00 UTC - manifest rewrite (guarded by Main's threshold).
+0  3   *  *  0  /opt/lakehouse/bin/run-maintenance.sh --ops rewrite-manifests --tables ".*" --older-than 7d

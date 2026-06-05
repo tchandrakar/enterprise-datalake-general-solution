@@ -1,0 +1,60 @@
+# =============================================================================
+# CODEOWNERS — datalake-poc
+# =============================================================================
+# Bitbucket Cloud reads this file from the repository root (also honoured at
+# .bitbucket/CODEOWNERS or docs/CODEOWNERS). Owners listed here are added as
+# default reviewers and can be required to approve PRs that touch matching
+# paths (enable "Check for code owner approvals" in the branch's merge checks).
+#
+# Syntax: <path-pattern>  <space-separated @owners>
+# Last matching pattern wins, so put broad rules first and narrow overrides
+# after. Patterns are gitignore-style globs relative to the repo root.
+#
+# Owners are Bitbucket usernames/groups. Right now everything funnels to the
+# repo author; the per-area stubs below are scaffolding — replace the
+# placeholder owner on each line as the team grows, and uncomment the granular
+# rules you want enforced.
+# =============================================================================
+
+# ---- Default owner for everything ----
+*                                       @tishant.chandrakar
+
+# ---- Top-level areas (stubs — reassign per area as the team grows) ----
+/services/                              @tishant.chandrakar
+/spark-apps/                            @tishant.chandrakar
+/docs/                                  @tishant.chandrakar
+/infra/                                 @tishant.chandrakar
+
+# ---- Build / CI / governance (keep tightly owned) ----
+/bitbucket-pipelines.yml                @tishant.chandrakar
+/CODEOWNERS                             @tishant.chandrakar
+/.gitattributes                         @tishant.chandrakar
+/docker-compose.yml                     @tishant.chandrakar
+/Makefile                               @tishant.chandrakar
+/spark-apps/build.sbt                   @tishant.chandrakar
+/spark-apps/project/                    @tishant.chandrakar
+
+# ---- Per-service stubs (uncomment + reassign when owners are known) ----
+# Java / Spring Boot services
+# /services/producer-svc/               @tishant.chandrakar
+# /services/control-plane-api/          @tishant.chandrakar
+# /services/lakehouse-audit-java/       @tishant.chandrakar
+# React UI
+# /services/pipeline-status-ui/         @tishant.chandrakar
+
+# Spark / Scala shared library + apps
+# /spark-apps/lakehouse-common/                          @tishant.chandrakar
+# /spark-apps/bronze-ingestor/                           @tishant.chandrakar
+# /spark-apps/silver-fhir-practitioner/                  @tishant.chandrakar
+# /spark-apps/silver-fhir-organization/                  @tishant.chandrakar
+# /spark-apps/silver-fhir-location/                      @tishant.chandrakar
+# /spark-apps/silver-fhir-practitioner-role/             @tishant.chandrakar
+# /spark-apps/silver-fhir-endpoint/                      @tishant.chandrakar
+# /spark-apps/silver-fhir-healthcare-service/            @tishant.chandrakar
+# /spark-apps/silver-fhir-payment-notice/                @tishant.chandrakar
+# /spark-apps/gold-provider-360/                         @tishant.chandrakar
+# /spark-apps/gold-payment-summary-by-provider-year/     @tishant.chandrakar
+# /spark-apps/gold-provider-density-by-county-specialty/ @tishant.chandrakar
+# /spark-apps/gold-payment-velocity-timeseries/          @tishant.chandrakar
+# /spark-apps/gold-provider-ml-features/                 @tishant.chandrakar
+# /spark-apps/maintenance-job/                           @tishant.chandrakar

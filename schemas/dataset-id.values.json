@@ -1,0 +1,81 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://hilabs.com/datalake-poc/schemas/dataset-id.values.json",
+  "title": "DatasetIdValues",
+  "description": "Authoritative list of accepted dataset_id values for the pointer envelope. Both producer-svc and control-plane-api validate dataset_id against this list. Add to this file (and to the enum in pointer-message.schema.json) when onboarding a new dataset.",
+  "version": "1.0",
+  "values": [
+    {
+      "id": "nppes_npi_monthly",
+      "source": "NPPES",
+      "description": "Full monthly snapshot of npidata_pfile (every active + deactivated NPI). Replaces the prior month.",
+      "default_ingest_mode": "full_snapshot",
+      "expected_format": "csv",
+      "kafka_topic": "ingest.events.nppes",
+      "cadence": "monthly"
+    },
+    {
+      "id": "nppes_npi_weekly_delta",
+      "source": "NPPES",
+      "description": "Weekly delta of npidata_pfile changes (adds, updates, deactivations) — merged into bronze.",
+      "default_ingest_mode": "delta",
+      "expected_format": "csv",
+      "kafka_topic": "ingest.events.nppes",
+      "cadence": "weekly"
+    },
+    {
+      "id": "nppes_othername",
+      "source": "NPPES",
+      "description": "othername_pfile — alternate / former provider names (1:N with NPI). Snapshot.",
+      "default_ingest_mode": "full_snapshot",
+      "expected_format": "csv",
+      "kafka_topic": "ingest.events.nppes",
+      "cadence": "monthly"
+    },
+    {
+      "id": "nppes_pracloc",
+      "source": "NPPES",
+      "description": "pl_pfile — practice location addresses beyond the primary practice address. Snapshot.",
+      "default_ingest_mode": "full_snapshot",
+      "expected_format": "csv",
+      "kafka_topic": "ingest.events.nppes",
+      "cadence": "monthly"
+    },
+    {
+      "id": "nppes_endpoint",
+      "source": "NPPES",
+      "description": "endpoint_pfile — provider electronic service endpoints (FHIR, Direct, etc.). Snapshot.",
+      "default_ingest_mode": "full_snapshot",
+      "expected_format": "csv",
+      "kafka_topic": "ingest.events.nppes",
+      "cadence": "monthly"
+    },
+    {
+      "id": "nppes_deactivation",
+      "source": "NPPES",
+      "description": "NPPES deactivation report — list of NPIs deactivated in the period.",
+      "default_ingest_mode": "delta",
+      "expected_format": "csv",
+      "kafka_topic": "ingest.events.nppes",
+      "cadence": "monthly"
+    },
+    {
+      "id": "dac_national",
+      "source": "DAC",
+      "description": "CMS Doctors and Clinicians National Downloadable File — Medicare-enrolled clinicians.",
+      "default_ingest_mode": "full_snapshot",
+      "expected_format": "csv",
+      "kafka_topic": "ingest.events.dac",
+      "cadence": "monthly"
+    },
+    {
+      "id": "op_general_payments_yearly",
+      "source": "Open Payments (CMS)",
+      "description": "Open Payments general-payments detail file for a single program year (e.g. PGYR2024).",
+      "default_ingest_mode": "full_snapshot",
+      "expected_format": "csv",
+      "kafka_topic": "ingest.events.openpayments",
+      "cadence": "annual"
+    }
+  ]
+}

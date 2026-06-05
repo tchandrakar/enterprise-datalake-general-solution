@@ -1,0 +1,151 @@
+# =========================================================
+#  Datalake POC — .gitignore
+# =========================================================
+# Keep:  docs/, schemas/, infra/, Makefile, docker-compose.yml,
+#        .env.example, every src/, every Dockerfile.
+# Drop:  landing/, build outputs, secrets, IDE noise, OS noise.
+# =========================================================
+
+# ---------- Secrets / local env ----------
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.keystore
+*.jks
+*.p12
+*.crt
+credentials*
+secrets/
+
+# ---------- Landing data (raw drops — too big, regenerated) ----------
+landing/
+!landing/.gitkeep
+
+# ---------- Spark checkpoints, warehouse, MinIO local data ----------
+_checkpoints/
+checkpoints/
+spark-warehouse/
+derby.log
+metastore_db/
+.minio.sys/
+data/minio/
+data/postgres/
+data/kafka/
+data/zookeeper/
+
+# ---------- Node / Vite / UI ----------
+node_modules/
+dist/
+build/
+.cache/
+.parcel-cache/
+.vite/
+.eslintcache
+.stylelintcache
+coverage/
+.nyc_output/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+.yarn/
+.npm/
+storybook-static/
+.turbo/
+
+# ---------- Java / Maven ----------
+target/
+*.class
+*.jar
+!**/lib/*.jar
+hs_err_pid*
+replay_pid*
+.mvn/wrapper/maven-wrapper.jar
+dependency-reduced-pom.xml
+
+# ---------- Scala / sbt ----------
+project/target/
+project/project/
+.bsp/
+.metals/
+.bloop/
+.scala-build/
+.ammonite/
+
+# ---------- Python (jupyter notebooks + pyspark scratch) ----------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.coverage
+.coverage.*
+htmlcov/
+.ipynb_checkpoints/
+.venv/
+venv/
+env/
+
+# ---------- IDEs ----------
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+!.vscode/settings.json.example
+.fleet/
+.history/
+.classpath
+.project
+.settings/
+.factorypath
+.apt_generated/
+nbproject/private/
+nbbuild/
+nbdist/
+
+# ---------- OS ----------
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+Desktop.ini
+
+# ---------- Docker scratch / compose overrides ----------
+docker-compose.override.yml
+.docker/
+
+# ---------- Local logs / temp ----------
+logs/
+*.log.*
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+
+# ---------- Terraform / IaC (future) ----------
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+
+# ---------- Misc ----------
+tmp/
+out/
+*.tar.gz
+*.zip
+!schemas/*.zip

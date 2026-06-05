@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  bronze-ingestor logback configuration.
+
+  Output: stdout, JSON line per event (well-known fields + MDC) so the
+  control-plane-api can tail-follow the Spark driver pod and surface structured
+  log entries in the UI without regex parsing.
+
+  Override at runtime with -Dlogback.configurationFile=... on spark-submit.
+-->
+<configuration scan="true" scanPeriod="60 seconds">
+
+  <!-- ====================================================================
+       JSON encoder using logback-classic's PatternLayout. We escape user
+       values via %replace + JSON-safe markers; for a heavier integration the
+       jar can pull `logstash-logback-encoder`, but PatternLayout keeps the
+       dependency footprint slim for the POC.
+       ==================================================================== -->
+  <appender name="STDOUT_JSON" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>{"ts":"%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX,UTC}","level":"%level","thread":"%thread","logger":"%logger{40}","app":"bronze-ingestor","msg":%mdc{json_msg:-"%replace(%msg){'\"','\\\\\"'}"} %nopex}%n</pattern>
+    </encoder>
+  </appender>
+
+  <!-- Plain console for local dev (LOGBACK_HUMAN=1 in env). Picked up by
+       the JVM-level system property only when set. -->
+  <appender name="STDOUT_HUMAN" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <!-- ====================================================================
+       Logger levels - bronze-ingestor + the relevant Spark/Iceberg slice.
+       ==================================================================== -->
+  <logger name="com.hilabs.lakehouse"           level="INFO"/>
+  <logger name="com.hilabs.lakehouse.bronze"    level="INFO"/>
+  <logger name="org.apache.spark"               level="WARN"/>
+  <logger name="org.apache.spark.sql.streaming" level="INFO"/>
+  <logger name="org.apache.iceberg"             level="WARN"/>
+  <logger name="org.apache.hadoop"              level="WARN"/>
+  <logger name="org.apache.hadoop.fs.s3a"       level="WARN"/>
+  <logger name="org.apache.kafka"               level="WARN"/>
+  <logger name="io.netty"                       level="WARN"/>
+  <logger name="org.eclipse.jetty"              level="WARN"/>
+
+  <root level="INFO">
+    <!-- The two appenders are mutually exclusive in practice - operators pick
+         one with a -Dlogback.configurationFile override. Both wired here so
+         the default config is "works everywhere". -->
+    <appender-ref ref="STDOUT_JSON"/>
+  </root>
+
+</configuration>
