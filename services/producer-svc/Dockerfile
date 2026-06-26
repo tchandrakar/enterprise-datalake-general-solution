@@ -1,56 +1,56 @@
 # syntax=docker/dockerfile:1.7
 #
-# BUILD DEPENDENCY: this service depends on the sibling module
-# `services/lakehouse-audit-java` (com.hilabs:lakehouse-audit-java), which is not
-# published to a registry. With the current docker-compose build context of
-# `./services/producer-svc`, that module is NOT visible inside this build, so
-# `mvn dependency:go-offline` / `package` will fail to resolve it.
+# producer-svc — Play 3.0 (Scala 3) image.
 #
-# To build the image, the monorepo build (task #18/#19) must either:
-#   (a) widen the compose build context to `./services` and add, before the
-#       `COPY pom.xml` line below:
-#           COPY ../lakehouse-audit-java /workspace/lakehouse-audit-java
-#           RUN mvn -B -ntp -q -f /workspace/lakehouse-audit-java/pom.xml -DskipTests install
-#       then build this service against the populated local repo; or
-#   (b) publish lakehouse-audit-java to the Nexus and let go-offline fetch it.
-# Local `mvn package` already works because the module is installed in ~/.m2
-# (run `mvn -DskipTests install` in services/lakehouse-audit-java first).
+# BUILD CONTEXT: this service is part of the sbt multi-project build at `services/`
+# (it depends on the sibling `lakehouse-audit` module via `dependsOn`). The image is
+# therefore built from the `services/` directory as the docker build context, NOT from
+# `services/producer-svc/`. docker-compose should set:
+#     build:
+#       context: ./services
+#       dockerfile: producer-svc/Dockerfile
 #
-# ---------- build ----------
+# ---------- build (sbt dist) ----------
 FROM eclipse-temurin:21-jdk AS build
 WORKDIR /workspace
 
-# Maven wrapper-less build: install Maven into the build image.
+# Install sbt.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends maven \
+ && apt-get install -y --no-install-recommends curl gnupg \
+ && curl -sL "https://github.com/sbt/sbt/releases/download/v1.10.7/sbt-1.10.7.tgz" | tar -xz -C /opt \
+ && ln -s /opt/sbt/bin/sbt /usr/local/bin/sbt \
  && rm -rf /var/lib/apt/lists/*
 
-# Cache deps
-COPY pom.xml .
-RUN mvn -B -ntp -q dependency:go-offline
+# Cache build definition + plugins first for layer reuse.
+COPY build.sbt ./
+COPY project ./project
+RUN sbt update
 
-COPY src ./src
-RUN mvn -B -ntp -q -DskipTests package \
- && cp target/producer-svc.jar /workspace/app.jar
+# Copy the modules this service needs and stage the runnable dist.
+COPY lakehouse-audit ./lakehouse-audit
+COPY producer-svc ./producer-svc
+RUN sbt "producerSvc/stage"
 
 # ---------- runtime ----------
 FROM eclipse-temurin:21-jre AS runtime
 
-# Non-root user
+# Non-root user.
 RUN groupadd --system --gid 1001 hilabs \
  && useradd  --system --uid 1001 --gid 1001 --home /app --shell /sbin/nologin hilabs
 
 WORKDIR /app
-COPY --from=build /workspace/app.jar /app/app.jar
+COPY --from=build /workspace/producer-svc/target/universal/stage /app
 
 # Watcher root must exist & be writable so the bind-mount can land there.
 RUN mkdir -p /landing/incoming /landing/incoming/_processed /landing/incoming/_failed \
  && chown -R hilabs:hilabs /app /landing
 
 USER hilabs
-EXPOSE 8080
+EXPOSE 8090
 
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+UseG1GC -Djava.security.egd=file:/dev/./urandom"
-ENV SPRING_PROFILES_ACTIVE=docker
+# Provide a stable application secret in real deployments via APPLICATION_SECRET.
+ENV APPLICATION_SECRET="changeme-producer-svc-dev-secret-changeme-0123456789"
 
-ENTRYPOINT ["sh","-c","exec java $JAVA_OPTS -jar /app/app.jar"]
+# The Play start script lives under bin/<project-name>.
+ENTRYPOINT ["sh","-c","exec /app/bin/producer-svc -Dhttp.port=8090 $JAVA_OPTS"]

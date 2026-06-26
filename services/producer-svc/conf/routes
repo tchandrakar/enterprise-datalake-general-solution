@@ -1,0 +1,14 @@
+# Routes for producer-svc (Play 3.0). Paths + JSON match what control-plane-api calls.
+
+# Health probe — docker-compose / Makefile health-check this and expect {"status":"UP"}.
+GET     /actuator/health            com.hilabs.producer.web.HealthController.health()
+
+# Replay gateway — control-plane IngestionService POSTs here to re-emit a pointer for an
+# object already in S3 (ingest_mode / format overrides allowed).
+POST    /api/v1/replay              com.hilabs.producer.web.ReplayController.replay()
+
+# Status surface the control plane / UI polls (watcher loop state + last-N events).
+GET     /api/v1/status              com.hilabs.producer.web.StatusController.status()
+
+# Pending drops (empty list — watcher processes synchronously, keeps no pending queue).
+GET     /api/v1/pending             com.hilabs.producer.web.StatusController.pending()

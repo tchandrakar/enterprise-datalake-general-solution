@@ -51,6 +51,16 @@ class IngestEventSpec extends AnyFunSuite with Matchers {
     DatasetId.parse("UNKNOWN").isLeft     shouldBe true
   }
 
+  test("DatasetId.parse resolves producer-side wire aliases") {
+    // The producer/control-plane/envelope-schema spellings differ from the bronze
+    // table names; parse must accept the wire contract verbatim (see DatasetId.aliases).
+    DatasetId.parse("nppes_pracloc")              shouldBe Right(DatasetId.NppesPracticeLocation)
+    DatasetId.parse("dac_national")               shouldBe Right(DatasetId.DacNationalDownloadable)
+    DatasetId.parse("op_general_payments_yearly") shouldBe Right(DatasetId.OpenPaymentsGeneral)
+    // Case/whitespace insensitive, like the canonical wireId path.
+    DatasetId.parse("  NPPES_PRACLOC ")           shouldBe Right(DatasetId.NppesPracticeLocation)
+  }
+
   test("isSupported on major version 1") {
     val ev = IngestEvent.parse(sample).toOption.get
     IngestEvent.isSupported(ev)          shouldBe true

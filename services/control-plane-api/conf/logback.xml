@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  control-plane-api logging. Ported from logback-spring.xml. The Spring
+  <springProfile> switch (console for local, JSON for docker/prod) is replaced
+  by a plain LOG_JSON env flag the Play runtime reads — docker-compose sets
+  LOG_JSON=true to get structured logs via the logstash encoder.
+-->
+<configuration scan="false">
+
+    <conversionRule conversionWord="coloredLevel"
+                    converterClass="play.api.libs.logback.ColoredLevel"/>
+
+    <property name="LOG_PATTERN_CONSOLE"
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n"/>
+
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="ch.qos.logback.classic.encoder.PatternLayoutEncoder">
+            <pattern>${LOG_PATTERN_CONSOLE}</pattern>
+        </encoder>
+    </appender>
+
+    <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+            <includeMdcKeyName>traceId</includeMdcKeyName>
+            <includeMdcKeyName>spanId</includeMdcKeyName>
+            <customFields>{"app":"control-plane-api"}</customFields>
+        </encoder>
+    </appender>
+
+    <root level="INFO">
+        <if condition='isDefined("LOG_JSON") &amp;&amp; "true".equalsIgnoreCase(property("LOG_JSON"))'>
+            <then>
+                <appender-ref ref="JSON"/>
+            </then>
+            <else>
+                <appender-ref ref="CONSOLE"/>
+            </else>
+        </if>
+    </root>
+
+    <logger name="com.hilabs.lakehouse" level="DEBUG"/>
+    <logger name="com.hilabs.audit" level="DEBUG"/>
+    <logger name="org.apache.iceberg" level="WARN"/>
+    <logger name="io.trino" level="WARN"/>
+    <logger name="org.apache.kafka" level="WARN"/>
+    <logger name="play" level="INFO"/>
+
+</configuration>

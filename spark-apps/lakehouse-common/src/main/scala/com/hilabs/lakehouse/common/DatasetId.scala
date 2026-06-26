@@ -10,10 +10,25 @@ package com.hilabs.lakehouse.common
  *   2. Update `parse` table by adding to `All`.
  *   3. Wire a producer in producer-svc and a Kafka topic in docker-compose.
  *   4. Add the bronze table DDL to docs/bronze_ddl.sql.
+ *   5. If the producer side emits a different `dataset_id` spelling than the
+ *      bronze table name, list it in `aliases` so `parse` still resolves it.
  */
 sealed trait DatasetId {
   /** Stable identifier used on the wire (Kafka envelope `dataset_id`). */
   def wireId: String
+
+  /**
+   * Alternate wire `dataset_id` spellings that also resolve to this dataset.
+   *
+   * The producer side of the contract — producer-svc `dataset-mapping`,
+   * control-plane-api `dataset-inference`, and the authoritative
+   * `schemas/dataset-id.values.json` + `pointer-message.schema.json` enum — settled
+   * on a few names that differ from the bronze table names used as `wireId` here
+   * (e.g. wire `nppes_pracloc` vs bronze `nppes_practice_location`). Listing those
+   * spellings here lets `parse` accept the wire contract verbatim without renaming
+   * bronze tables or touching the authoritative envelope schema.
+   */
+  def aliases: Set[String] = Set.empty
 
   /** The bronze Iceberg table this dataset lands in (qualified at call-site). */
   def bronzeTable: String
@@ -51,6 +66,8 @@ object DatasetId {
   }
   case object NppesPracticeLocation extends DatasetId {
     val wireId      = "nppes_practice_location"
+    // Producer/control-plane/envelope-schema emit the short form `nppes_pracloc`.
+    override val aliases = Set("nppes_pracloc")
     val bronzeTable = "nppes_practice_location"
     val kafkaTopic  = "ingest.events.nppes"
     val family      = Family.Nppes
@@ -67,6 +84,8 @@ object DatasetId {
   // ---------------------------------------------------------------------------
   case object DacNationalDownloadable extends DatasetId {
     val wireId      = "dac_national_downloadable"
+    // Producer/control-plane/envelope-schema emit the short form `dac_national`.
+    override val aliases = Set("dac_national")
     val bronzeTable = "dac_national_downloadable"
     val kafkaTopic  = "ingest.events.dac"
     val family      = Family.DAC
@@ -77,6 +96,8 @@ object DatasetId {
   // ---------------------------------------------------------------------------
   case object OpenPaymentsGeneral extends DatasetId {
     val wireId      = "open_payments_general"
+    // Producer/control-plane/envelope-schema emit `op_general_payments_yearly`.
+    override val aliases = Set("op_general_payments_yearly")
     val bronzeTable = "open_payments_general"
     val kafkaTopic  = "ingest.events.openpayments"
     val family      = Family.OpenPayments
@@ -108,9 +129,19 @@ object DatasetId {
     OpenPaymentsOwnership
   )
 
-  /** Lookup table by wire id (lowercased). */
-  private val byWireId: Map[String, DatasetId] =
-    All.iterator.map(d => d.wireId.toLowerCase -> d).toMap
+  /**
+   * Lookup table by wire id (lowercased) — the canonical `wireId` plus any
+   * producer-side `aliases`. Built defensively: a duplicate key across datasets
+   * (a copy-paste alias clash) fails fast at class-load rather than silently
+   * shadowing one dataset with another.
+   */
+  private val byWireId: Map[String, DatasetId] = {
+    val pairs: Seq[(String, DatasetId)] =
+      All.flatMap(d => (d.wireId +: d.aliases.toSeq).map(_.toLowerCase -> d))
+    val dupes = pairs.groupBy(_._1).collect { case (k, vs) if vs.size > 1 => k }
+    require(dupes.isEmpty, s"Duplicate DatasetId wire id/alias(es): ${dupes.mkString(", ")}")
+    pairs.toMap
+  }
 
   /** Parse a wire id into a `DatasetId`. */
   def parse(s: String): Either[String, DatasetId] = {
