@@ -32,6 +32,19 @@ export default defineConfig({
         target: process.env.VITE_API_PROXY_TARGET || 'http://localhost:28086',
         changeOrigin: true,
         secure: false,
+        // Chromium attaches `Origin: http://localhost:5273` on same-origin
+        // non-GET requests (POST /query, PUT/DELETE /transform-definitions …).
+        // The proxy forwards it, and the control-plane's CORS allow-list does
+        // not include :5273, so Spring answers 403 (GETs work because the
+        // browser omits Origin on same-origin GETs). Since this is a
+        // same-origin dev proxy, drop the Origin so the backend treats the
+        // request as same-origin and CORS is a no-op. The backend allow-list is
+        // also widened to :5273 (application*.yml) for the nginx/prod path.
+        configure: proxy => {
+          proxy.on('proxyReq', proxyReq => {
+            proxyReq.removeHeader('origin')
+          })
+        },
       },
     },
   },

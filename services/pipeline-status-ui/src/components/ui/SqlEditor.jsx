@@ -39,11 +39,39 @@ export default function SqlEditor({
   onRunRef.current = onRun
 
   const extensions = useMemo(() => {
+    const hasSchema = schema && Object.keys(schema).length
+    // Our namespace is 3-level (catalog → schema → table → columns). CodeMirror's
+    // schema completion only fires for fully-qualified dotted paths, so a bare
+    // table name after FROM/JOIN would surface nothing. Derive a FLAT table list
+    // — labelled by bare table name, applying the fully-qualified
+    // catalog.schema.table — so `FROM prac…` completes to
+    // `lakehouse.silver.fhir_practitioner`. Columns still come from `schema`
+    // (after `<table>.` or via an alias).
+    const tables = []
+    if (hasSchema) {
+      for (const [cat, schemas] of Object.entries(schema)) {
+        if (!schemas || typeof schemas !== 'object' || Array.isArray(schemas))
+          continue
+        for (const [sch, tbls] of Object.entries(schemas)) {
+          if (!tbls || typeof tbls !== 'object' || Array.isArray(tbls)) continue
+          for (const tbl of Object.keys(tbls)) {
+            tables.push({
+              label: tbl,
+              type: 'type',
+              detail: `${cat}.${sch}`,
+              apply: `${cat}.${sch}.${tbl}`,
+            })
+          }
+        }
+      }
+    }
+
     // Trino has no dedicated CM dialect; PostgreSQL is the closest superset
     // (double-quoted identifiers, dotted catalog.schema.table, rich keywords).
     const language = sql({
       dialect: PostgreSQL,
-      schema: schema && Object.keys(schema).length ? schema : undefined,
+      schema: hasSchema ? schema : undefined,
+      tables: tables.length ? tables : undefined,
       upperCaseKeywords: true,
     })
 

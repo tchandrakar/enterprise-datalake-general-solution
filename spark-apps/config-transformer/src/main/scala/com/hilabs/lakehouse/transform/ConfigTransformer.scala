@@ -48,6 +48,11 @@ object ConfigTransformer extends StrictLogging {
         .flatMap(s => Try(s.toLong).toOption).getOrElse(30000L)
 
       logger.info(s"[config-transformer] entering batch recompute loop (every ${pollMs}ms)")
+      // Per-definition last-processed PRIMARY source snapshot id. We re-run a def
+      // only when its source has changed since the last successful run — so static
+      // bronze/silver sources are materialised once, not re-MERGEd every cycle
+      // (which otherwise bloats the MoR delete-file metadata indefinitely).
+      val lastSnap = scala.collection.mutable.Map.empty[String, Long]
       var cycle = 0L
       while (true) {
         cycle += 1
@@ -55,7 +60,15 @@ object ConfigTransformer extends StrictLogging {
           val defs = DefinitionStore.loadEnabled()
           logger.info(s"[config-transformer] cycle=$cycle: ${defs.size} enabled definition(s)" +
             (if (defs.isEmpty) "" else s": ${defs.map(_.id).mkString(", ")}"))
-          defs.foreach(d => GenericTransformEngine.runOnce(spark, audit, cfg, d))
+          defs.foreach { d =>
+            val snap = GenericTransformEngine.primarySourceSnapshot(spark, cfg, d)
+            if (snap.isDefined && lastSnap.get(d.id).contains(snap.get)) {
+              logger.info(s"[config-transformer] '${d.id}' source unchanged (snap=${snap.get}); skip")
+            } else {
+              GenericTransformEngine.runOnce(spark, audit, cfg, d)
+              snap.foreach(s => lastSnap(d.id) = s)
+            }
+          }
         } catch {
           case NonFatal(e) => logger.error(s"[config-transformer] cycle=$cycle error: ${e.getMessage}", e)
         }

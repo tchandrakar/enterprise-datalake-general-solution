@@ -38,6 +38,18 @@ object GenericTransformEngine extends StrictLogging {
 
   private val Service = "config-transformer"
 
+  /** Latest snapshot id of the definition's PRIMARY source table, if available.
+   *  The driver loop uses this to SKIP re-running a def whose source is unchanged —
+   *  otherwise the 30s batch loop re-MERGEs static sources every cycle, piling up
+   *  Merge-on-Read delete files (inflated total-records metadata + needless churn). */
+  def primarySourceSnapshot(spark: SparkSession, cfg: Config.AppConfig, d: TransformDef): Option[Long] =
+    d.primarySource.flatMap { p =>
+      try {
+        val (ns, tbl) = splitTable(p.table)
+        IcebergCatalog.latestSnapshotId(spark, IcebergCatalog.qualifyTable(cfg, ns, tbl))
+      } catch { case scala.util.control.NonFatal(_) => None }
+    }
+
   /** Run one full batch recompute for a definition. Never throws — a failure is
    *  logged + audited (FAILED) so one bad definition can't stop the loop. */
   def runOnce(spark: SparkSession, audit: AuditLogger, cfg: Config.AppConfig, d: TransformDef): Unit = {

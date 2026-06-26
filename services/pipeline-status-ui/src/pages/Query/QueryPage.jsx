@@ -26,7 +26,6 @@ import Collapse from '@mui/material/Collapse'
 import Divider from '@mui/material/Divider'
 import Grid from '@mui/material/Grid'
 import IconButton from '@mui/material/IconButton'
-import InputAdornment from '@mui/material/InputAdornment'
 import List from '@mui/material/List'
 import ListItemButton from '@mui/material/ListItemButton'
 import ListItemText from '@mui/material/ListItemText'
@@ -55,6 +54,7 @@ import {
   SectionCard,
   StatCard,
 } from '../../components/mui'
+import { SqlEditor } from '../../components/ui'
 import { buildSuggestions } from '../../features/query/querySuggestions'
 import {
   useExecuteQueryMutation,
@@ -285,13 +285,6 @@ export default function QueryPage() {
     runSql(nextSql)
   }
 
-  const onEditorKeyDown = e => {
-    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-      e.preventDefault()
-      runSql(sql)
-    }
-  }
-
   const onCopySql = async () => {
     try {
       await navigator.clipboard.writeText(sql)
@@ -427,35 +420,17 @@ export default function QueryPage() {
               }
               sx={{ mb: 2 }}
             >
-              <TextField
+              {/* CodeMirror editor: schema-aware autocomplete-as-you-type
+                  (catalog → schema → table → column) from the live Iceberg
+                  catalog, plus ⌘/Ctrl+↵ to run. `schemaData.namespace` is the
+                  bare SQLNamespace the editor expects (not the wrapper). */}
+              <SqlEditor
                 value={sql}
-                onChange={e => setSql(e.target.value)}
-                onKeyDown={onEditorKeyDown}
-                multiline
-                minRows={8}
-                maxRows={18}
-                fullWidth
+                onChange={setSql}
+                schema={schemaData?.namespace}
+                onRun={() => runSql(sql)}
+                height={210}
                 placeholder="SELECT … FROM lakehouse.gold.provider_360 LIMIT 100"
-                spellCheck={false}
-                InputProps={{
-                  sx: {
-                    fontFamily: MONO,
-                    fontSize: 13,
-                    lineHeight: 1.6,
-                    alignItems: 'flex-start',
-                  },
-                  startAdornment: (
-                    <InputAdornment
-                      position="start"
-                      sx={{ mt: 1.25, mr: 1, alignSelf: 'flex-start' }}
-                    >
-                      <DataObjectOutlinedIcon
-                        fontSize="small"
-                        sx={{ color: 'text.disabled' }}
-                      />
-                    </InputAdornment>
-                  ),
-                }}
               />
               <Stack
                 direction="row"

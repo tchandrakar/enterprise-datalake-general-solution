@@ -298,7 +298,12 @@ trait SilverTransform extends StrictLogging {
     rows.foreach { r =>
       val naturalKey = Option(r.getAs[String]("natural_key")).getOrElse("")
       val srcTable   = Option(r.getAs[String]("src_bronze_table")).getOrElse(bronzeSources.head)
-      val errs       = Option(r.getAs[Seq[String]]("errors")).getOrElse(Seq.empty)
+      // Spark stores array columns as scala.collection.mutable.ArraySeq in 2.13;
+      // getAs[Seq[String]] (Seq == immutable.Seq) does an unchecked asInstanceOf that
+      // throws ClassCastException at runtime. Cast to the general scala.collection.Seq
+      // supertype, then materialise to an immutable List.
+      val errs       = Option(r.getAs[scala.collection.Seq[String]]("errors"))
+                         .map(_.toList).getOrElse(List.empty[String])
       val raw        = Option(r.getAs[String]("raw_payload")).getOrElse("")
       audit.logDlq(serviceName, srcTable, resourceType, naturalKey, errs, raw)
     }
@@ -315,11 +320,13 @@ trait SilverTransform extends StrictLogging {
         to_json(struct(dlqDF.columns.map(col): _*)).as("raw_payload"),
         current_timestamp().as("event_ts")
       )
-      if (spark.catalog.tableExists(deadLettersFqn)) {
-        toWrite.write.format("iceberg").mode("append").saveAsTable(deadLettersFqn)
-      } else {
-        logger.warn(s"[$queryName] $deadLettersFqn does not exist; DLQ rows recorded to audit only")
-      }
+      // writeTo (DataFrameWriterV2) routes the multi-part `lakehouse.silver.X` name to
+      // the `lakehouse` v2 catalog correctly. saveAsTable + spark.catalog.tableExists go
+      // through the v1 session catalog (spark_catalog), which rejects the multi-part name
+      // with [REQUIRES_SINGLE_PART_NAMESPACE]. The dead-letter table is ensured at startup;
+      // if it is absent, append() throws and we fall through to the catch (audit already
+      // holds the DLQ rows), so the micro-batch is never failed by DLQ persistence.
+      toWrite.writeTo(deadLettersFqn).append()
     } catch {
       case e: Throwable =>
         // DLQ persistence must never fail the micro-batch — audit already has the rows.

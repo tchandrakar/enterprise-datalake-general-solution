@@ -269,6 +269,8 @@ metrics:
 # =========================================================
 cors:
   allowed-origins:
+    - http://localhost:5273      # Material UI (Vite dev) — this stack
+    - http://127.0.0.1:5273
     - http://localhost:5173
     - http://localhost:3000
     - http://localhost
