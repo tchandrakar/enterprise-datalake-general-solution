@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  producer-svc logging (Play 3.0). JSON structured logs via logstash-logback-encoder so
+  operators get machine-parseable output, matching the previous Spring Boot config.
+  Set LOG_PLAINTEXT=true (or remove the JSON appender) for human-readable local dev.
+-->
+<configuration>
+
+  <conversionRule conversionWord="coloredLevel" converterClass="play.api.libs.logback.ColoredLevel" />
+
+  <!-- Plain console for local dev. -->
+  <appender name="PLAIN" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%date{ISO8601} %coloredLevel %logger{36} - %message%n%xException</pattern>
+    </encoder>
+  </appender>
+
+  <!-- JSON console for shipping to a log aggregator. -->
+  <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+      <customFields>{"service":"producer-svc"}</customFields>
+    </encoder>
+  </appender>
+
+  <appender name="ASYNC_JSON" class="ch.qos.logback.classic.AsyncAppender">
+    <appender-ref ref="JSON" />
+  </appender>
+
+  <logger name="com.hilabs.producer" level="INFO" />
+  <logger name="com.hilabs.audit" level="INFO" />
+  <logger name="org.apache.kafka" level="WARN" />
+  <logger name="software.amazon.awssdk" level="WARN" />
+  <logger name="play" level="INFO" />
+  <logger name="application" level="INFO" />
+
+  <root level="INFO">
+    <appender-ref ref="ASYNC_JSON" />
+  </root>
+
+</configuration>

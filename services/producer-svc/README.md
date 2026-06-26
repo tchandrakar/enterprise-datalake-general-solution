@@ -1,6 +1,6 @@
 # producer-svc
 
-Datalake POC **pointer-message producer** (Java 21 / Spring Boot 3). Watches
+Datalake POC **pointer-message producer** (Scala 3 / Play Framework 3.0). Watches
 `landing/incoming/` for inbound source drops (NPPES, DAC, Open Payments),
 uploads each file to MinIO, emits a strongly-typed **pointer envelope** onto the
 matching `ingest.events.*` Kafka topic, and exposes a REST **replay** endpoint
@@ -13,44 +13,57 @@ landing/incoming/<file>  ──▶ producer-svc ──▶ MinIO (landing bucket)
 ```
 
 The envelope shape is the cross-language contract in
-`schemas/pointer-message.schema.json`; valid `dataset_id` values are in
-`schemas/dataset-id.values.json`. It is consumed by `spark-apps/bronze-ingestor`.
+`conf/schemas/pointer-message.schema.json`. It is consumed by
+`spark-apps/bronze-ingestor`.
+
+## Endpoints
+
+| Method & path | Purpose |
+| --- | --- |
+| `POST /api/v1/replay` | Re-emit a pointer for an object already in S3 (control-plane backfill). |
+| `GET /api/v1/status` | Watcher loop state + last-N published events. |
+| `GET /api/v1/pending` | Pending drops (empty — the watcher processes synchronously). |
+| `GET /actuator/health` | `{"status":"UP"}` health probe (compose / Makefile). |
 
 ## Build & run
 
+Part of the sbt multi-project build at `services/` (depends on the sibling
+`lakehouse-audit` module via `dependsOn`, so build from `services/`):
+
 ```bash
-# Local (requires the shared audit lib in ~/.m2 first — see note below):
-mvn -B verify
-mvn spring-boot:run
+cd services
+sbt producerSvc/run          # dev mode (default port 8090)
+sbt producerSvc/test         # unit tests
+sbt producerSvc/stage        # produce a runnable dist under producer-svc/target/universal/stage
 
-# Container (build context = this folder):
-docker build -t hilabs/producer-svc:dev services/producer-svc
+# Container (build context = services/, NOT this folder):
+docker build -t hilabs/producer-svc:dev -f services/producer-svc/Dockerfile services
 ```
-
-> **Build dependency:** this service depends on the unpublished sibling artifact
-> `com.hilabs:lakehouse-audit-java` (`services/lakehouse-audit-java`). Install it
-> once before building: `mvn -q -DskipTests install` in
-> `services/lakehouse-audit-java`. The monorepo CI (`release-all` /
-> `image-publish-all`) installs it first; see that module's README and the
-> Dockerfile header for the in-image path.
-
-## Audit
-
-Every upload / publish / replay writes to the shared Postgres `audit_log` DB via
-`AuditService` (`lakehouse-audit-java`), so the control-plane UI sees the
-producer's activity in the unified audit trail. Audit is best-effort and off the
-critical path — a down audit DB never blocks ingestion.
 
 ## Configuration
 
-Driven by environment variables (matching `docker-compose.yml`):
+`conf/application.conf` is HOCON with `${?ENV}` overrides. The filename→dataset
+mapping (`producer.dataset-mapping`) and the dataset→topic table
+(`producer.topics`) are fully config-driven — onboard a new dataset by editing
+those blocks, no code change. (The one HiLabs-specific bit is the `dataset_id`
+enum inside `pointer-message.schema.json`; an enterprise deployment would extend
+or relax that enum.)
 
 | Env var | Purpose |
 | --- | --- |
+| `LANDING_INCOMING_ROOT` / `PRODUCER_WATCH_DIR` | Directory watched for inbound drops. |
 | `KAFKA_BOOTSTRAP_SERVERS` | Kafka cluster (pointer-event sink). |
-| `MINIO_ENDPOINT` / `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` | Landing-bucket upload target. |
-| `LANDING_INCOMING_DIR` | Directory watched for inbound drops. |
+| `S3_ENDPOINT` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` / `S3_LANDING_BUCKET` | MinIO landing-bucket target. |
 | `AUDIT_JDBC_URL` / `AUDIT_JDBC_USER` / `AUDIT_JDBC_PASSWORD` | Postgres audit sink (blank ⇒ no-op). |
+| `HTTP_PORT` | HTTP listen port (default `8090`). |
+| `APPLICATION_SECRET` | Play application secret (set in real deployments). |
+
+## Audit
+
+Every publish / replay / quarantine writes to the shared Postgres `audit_log` DB
+via `AuditService` (`lakehouse-audit`), built env-first from `AUDIT_*` through
+`AuditDatabase.fromEnv()`. Audit is best-effort and off the critical path — a
+down audit DB never blocks ingestion.
 
 See `docs/02-design-4-streaming-orchestration.md` for where producer-svc sits in
 the streaming topology and the replay contract used by the UI.

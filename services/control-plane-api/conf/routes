@@ -1,0 +1,89 @@
+# =========================================================
+#  control-plane-api routes — Play 3.0
+#
+#  EXACT 1:1 port of the Spring @RestController mappings. Paths, HTTP methods
+#  and query params are preserved byte-for-byte (the React pipeline-status-ui
+#  depends on this contract). Base path is /api/v1 (+ a few /internal/...).
+# =========================================================
+
+# ---- health ----------------------------------------------------------------
+GET     /api/v1/health                                          com.hilabs.lakehouse.control.web.HealthController.health
+# actuator-style probe — docker-compose / Makefile health-check it.
+GET     /actuator/health                                        com.hilabs.lakehouse.control.web.HealthController.actuatorHealth
+
+# ---- pipeline topology -----------------------------------------------------
+GET     /api/v1/pipeline/topology                               com.hilabs.lakehouse.control.web.TopologyController.getTopology
+GET     /api/v1/pipeline/topology/nodes/:nodeId                 com.hilabs.lakehouse.control.web.TopologyController.node(nodeId: String)
+
+# ---- pipeline topology custom (Customize DAG overlay) ----------------------
+GET     /api/v1/pipeline/topology/custom                        com.hilabs.lakehouse.control.web.TopologyCustomizationController.get
+PUT     /api/v1/pipeline/topology/custom                        com.hilabs.lakehouse.control.web.TopologyCustomizationController.put
+DELETE  /api/v1/pipeline/topology/custom                        com.hilabs.lakehouse.control.web.TopologyCustomizationController.delete
+
+# ---- pipeline status -------------------------------------------------------
+GET     /api/v1/pipeline/status                                 com.hilabs.lakehouse.control.web.StatusController.status
+GET     /api/v1/pipeline/nodes/:nodeId                          com.hilabs.lakehouse.control.web.StatusController.nodeStatus(nodeId: String)
+GET     /api/v1/pipeline/nodes/:nodeId/batches                  com.hilabs.lakehouse.control.web.StatusController.batches(nodeId: String, limit: Int ?= 20)
+GET     /api/v1/pipeline/nodes/:nodeId/errors                   com.hilabs.lakehouse.control.web.StatusController.errors(nodeId: String, since: Option[String])
+GET     /api/v1/pipeline/nodes/:nodeId/logs                     com.hilabs.lakehouse.control.web.LogsController.nodeLogs(nodeId: String, tail: Int ?= 200)
+
+# ---- metrics ---------------------------------------------------------------
+GET     /api/v1/metrics/series                                  com.hilabs.lakehouse.control.web.MetricsController.series(node: String, metric: String ?= "rowsPerSec", from: Option[String], to: Option[String])
+POST    /internal/metrics/progress                              com.hilabs.lakehouse.control.web.internal.MetricsIngestController.ingest
+POST    /internal/metrics/progress/batch                       com.hilabs.lakehouse.control.web.internal.MetricsIngestController.ingestBatch
+POST    /internal/metrics/heartbeat                             com.hilabs.lakehouse.control.web.internal.MetricsIngestController.heartbeat
+
+# ---- events ----------------------------------------------------------------
+GET     /api/v1/events                                          com.hilabs.lakehouse.control.web.EventsController.listEvents(since: Option[String], types: Option[String], limit: Int ?= 200)
+GET     /api/v1/events/summary                                  com.hilabs.lakehouse.control.web.EventsController.summary(since: Option[String], types: Option[String])
+
+# ---- tables (Iceberg + Trino) ----------------------------------------------
+GET     /api/v1/tables                                          com.hilabs.lakehouse.control.web.TablesController.listTables(layer: Option[String])
+GET     /api/v1/tables/:ns/:t                                   com.hilabs.lakehouse.control.web.TablesController.describe(ns: String, t: String)
+GET     /api/v1/tables/:ns/:t/sample                            com.hilabs.lakehouse.control.web.TablesController.sample(ns: String, t: String, limit: Int ?= 100)
+GET     /api/v1/tables/:ns/:t/snapshots                         com.hilabs.lakehouse.control.web.TablesController.snapshots(ns: String, t: String)
+GET     /api/v1/tables/:ns/:t/snapshots/:snapshotId/sample      com.hilabs.lakehouse.control.web.TablesController.snapshotSample(ns: String, t: String, snapshotId: Long, limit: Int ?= 100)
+GET     /api/v1/tables/:ns/:t/schema/history                    com.hilabs.lakehouse.control.web.TablesController.schemaHistory(ns: String, t: String)
+
+# ---- query (Trino) ---------------------------------------------------------
+POST    /api/v1/query                                           com.hilabs.lakehouse.control.web.QueryController.execute
+POST    /api/v1/query/time-travel                               com.hilabs.lakehouse.control.web.QueryController.timeTravel
+GET     /api/v1/query/:id/status                                com.hilabs.lakehouse.control.web.QueryController.status(id: String)
+DELETE  /api/v1/query/:id                                       com.hilabs.lakehouse.control.web.QueryController.cancel(id: String)
+
+# ---- transform-definitions -------------------------------------------------
+GET     /api/v1/transform-definitions                           com.hilabs.lakehouse.control.web.TransformDefinitionController.list(layer: Option[String])
+GET     /api/v1/transform-definitions/:id                       com.hilabs.lakehouse.control.web.TransformDefinitionController.get(id: String)
+POST    /api/v1/transform-definitions                           com.hilabs.lakehouse.control.web.TransformDefinitionController.create
+PUT     /api/v1/transform-definitions/:id                       com.hilabs.lakehouse.control.web.TransformDefinitionController.update(id: String)
+DELETE  /api/v1/transform-definitions/:id                       com.hilabs.lakehouse.control.web.TransformDefinitionController.delete(id: String)
+GET     /internal/transform-definitions                         com.hilabs.lakehouse.control.web.TransformDefinitionController.listEnabled(layer: Option[String])
+
+# ---- kafka -----------------------------------------------------------------
+GET     /api/v1/kafka/topics                                    com.hilabs.lakehouse.control.web.KafkaController.topics
+GET     /api/v1/kafka/topics/:topic                             com.hilabs.lakehouse.control.web.KafkaController.describe(topic: String)
+GET     /api/v1/kafka/topics/:topic/peek                        com.hilabs.lakehouse.control.web.KafkaController.peek(topic: String, limit: Int ?= 20)
+GET     /api/v1/kafka/topics/:topic/lag                         com.hilabs.lakehouse.control.web.KafkaController.lag(topic: String)
+
+# ---- jobs (Spark Master REST) ----------------------------------------------
+GET     /api/v1/jobs                                            com.hilabs.lakehouse.control.web.JobsController.list
+GET     /api/v1/jobs/:id                                        com.hilabs.lakehouse.control.web.JobsController.get(id: String)
+POST    /api/v1/jobs/:id/start                                  com.hilabs.lakehouse.control.web.JobsController.start(id: String)
+POST    /api/v1/jobs/:id/stop                                   com.hilabs.lakehouse.control.web.JobsController.stop(id: String)
+POST    /api/v1/jobs/:id/pause                                  com.hilabs.lakehouse.control.web.JobsController.pause(id: String)
+POST    /api/v1/jobs/:id/restart                                com.hilabs.lakehouse.control.web.JobsController.restart(id: String)
+POST    /api/v1/jobs/:id/checkpoint/reset                       com.hilabs.lakehouse.control.web.JobsController.resetCheckpoint(id: String)
+
+# ---- snapshots (cross-table shortcuts) -------------------------------------
+GET     /api/v1/snapshots/:ns/:t                                com.hilabs.lakehouse.control.web.SnapshotsController.list(ns: String, t: String)
+GET     /api/v1/snapshots/:ns/:t/:snapshotId                    com.hilabs.lakehouse.control.web.SnapshotsController.get(ns: String, t: String, snapshotId: Long)
+
+# ---- ingest (producer-svc) -------------------------------------------------
+POST    /api/v1/ingest/replay                                   com.hilabs.lakehouse.control.web.IngestionController.replay
+GET     /api/v1/ingest/pending                                  com.hilabs.lakehouse.control.web.IngestionController.pending
+POST    /api/v1/ingest/retry-batch                              com.hilabs.lakehouse.control.web.IngestionController.retryBatch
+
+# ---- settings --------------------------------------------------------------
+GET     /api/v1/settings                                        com.hilabs.lakehouse.control.web.SettingsController.settingsInfo
+GET     /api/v1/catalog/info                                    com.hilabs.lakehouse.control.web.SettingsController.catalogInfo
+GET     /api/v1/env                                             com.hilabs.lakehouse.control.web.SettingsController.envInfo
