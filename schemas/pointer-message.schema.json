@@ -37,17 +37,10 @@
     },
     "dataset_id": {
       "type": "string",
-      "description": "Logical dataset name. MUST be one of the values in dataset-id.values.json.",
-      "enum": [
-        "nppes_npi_monthly",
-        "nppes_npi_weekly_delta",
-        "nppes_othername",
-        "nppes_pracloc",
-        "nppes_endpoint",
-        "nppes_deactivation",
-        "dac_national",
-        "op_general_payments_yearly"
-      ]
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "description": "Logical dataset name, lowercase snake_case. Enterprises define their own dataset ids; no fixed enum. See schemas/dataset-id.values.json for the HiLabs reference set (NPPES / DAC / Open Payments), which the control plane can use for onboarding hints."
     },
     "dataset_version": {
       "type": "string",

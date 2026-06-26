@@ -1,56 +1,71 @@
-# syntax=docker/dockerfile:1.7
+# =========================================================
+#  producer-svc — Play 3.0 (Scala 3) image, multi-stage sbt build.
 #
-# producer-svc — Play 3.0 (Scala 3) image.
+#  The service is part of the sbt multi-project build at `services/` and depends
+#  on the sibling `lakehouse-audit` module via `dependsOn`, so the docker BUILD
+#  CONTEXT must be `services/` (not `services/producer-svc/`). docker-compose:
+#      build:
+#        context: ./services
+#        dockerfile: producer-svc/Dockerfile
 #
-# BUILD CONTEXT: this service is part of the sbt multi-project build at `services/`
-# (it depends on the sibling `lakehouse-audit` module via `dependsOn`). The image is
-# therefore built from the `services/` directory as the docker build context, NOT from
-# `services/producer-svc/`. docker-compose should set:
-#     build:
-#       context: ./services
-#       dockerfile: producer-svc/Dockerfile
+#  Stage 1 (build): sbt + JDK 21, runs `producerSvc/stage` which the Play
+#  sbt-native-packager turns into a self-contained app under
+#  producer-svc/target/universal/stage (bin/<app> + lib/).
+#  Stage 2 (runtime): JRE-only, non-root, copies the staged app.
 #
-# ---------- build (sbt dist) ----------
-FROM eclipse-temurin:21-jdk AS build
+#  producer-svc has no application.docker.conf — its application.conf is fully
+#  ${?ENV}-driven, so no -Dconfig.resource is passed (matching the source).
+# =========================================================
+
+ARG SBT_IMAGE=sbtscala/scala-sbt:eclipse-temurin-21.0.5_11_1.10.7_3.3.4
+ARG JRE_IMAGE=eclipse-temurin:21-jre
+
+# ---------- build (sbt stage) ----------
+FROM ${SBT_IMAGE} AS build
 WORKDIR /workspace
 
-# Install sbt.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends curl gnupg \
- && curl -sL "https://github.com/sbt/sbt/releases/download/v1.10.7/sbt-1.10.7.tgz" | tar -xz -C /opt \
- && ln -s /opt/sbt/bin/sbt /usr/local/bin/sbt \
- && rm -rf /var/lib/apt/lists/*
-
-# Cache build definition + plugins first for layer reuse.
+# 1) Warm the dependency cache first: copy only the build definition + plugins
+#    so this layer (and the downloaded jars) is reused while sources churn.
 COPY build.sbt ./
 COPY project ./project
-RUN sbt update
+RUN sbt -batch update
 
-# Copy the modules this service needs and stage the runnable dist.
+# 2) Copy the modules this service needs (the shared lib + the service itself)
+#    and stage the runnable app.
 COPY lakehouse-audit ./lakehouse-audit
 COPY producer-svc ./producer-svc
-RUN sbt "producerSvc/stage"
+RUN sbt -batch "producerSvc/stage"
 
 # ---------- runtime ----------
-FROM eclipse-temurin:21-jre AS runtime
+FROM ${JRE_IMAGE} AS runtime
 
 # Non-root user.
 RUN groupadd --system --gid 1001 hilabs \
  && useradd  --system --uid 1001 --gid 1001 --home /app --shell /sbin/nologin hilabs
 
 WORKDIR /app
+# The sbt-native-packager stage output: bin/producer-svc + lib/*.jar.
 COPY --from=build /workspace/producer-svc/target/universal/stage /app
 
-# Watcher root must exist & be writable so the bind-mount can land there.
+# Watcher roots must exist & be writable so the bind-mount can land there.
 RUN mkdir -p /landing/incoming /landing/incoming/_processed /landing/incoming/_failed \
  && chown -R hilabs:hilabs /app /landing
 
-USER hilabs
-EXPOSE 8090
-
-ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+UseG1GC -Djava.security.egd=file:/dev/./urandom"
-# Provide a stable application secret in real deployments via APPLICATION_SECRET.
+ENV JAVA_OPTS="-XX:+UseG1GC -XX:MaxRAMPercentage=75.0 -Djava.security.egd=file:/dev/./urandom"
+# Historical port (was server.port=8090). docker-compose also passes SERVER_PORT/HTTP_PORT.
+ENV HTTP_PORT=8090
+# Play requires a stable application secret in prod; override via APPLICATION_SECRET.
+# (application.conf reads play.http.secret.key from APPLICATION_SECRET / PLAY_SECRET.)
 ENV APPLICATION_SECRET="changeme-producer-svc-dev-secret-changeme-0123456789"
 
-# The Play start script lives under bin/<project-name>.
-ENTRYPOINT ["sh","-c","exec /app/bin/producer-svc -Dhttp.port=8090 $JAVA_OPTS"]
+USER hilabs:hilabs
+EXPOSE 8090
+
+# The Play start script lives at bin/<project-name> (lowercased name = producer-svc).
+ENTRYPOINT ["sh","-c","exec /app/bin/producer-svc \
+  -Dplay.http.secret.key=\"${APPLICATION_SECRET}\" \
+  -Dhttp.port=\"${HTTP_PORT:-8090}\" \
+  $JAVA_OPTS"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=5 \
+  CMD curl -fsS http://localhost:${HTTP_PORT:-8090}/actuator/health || exit 1

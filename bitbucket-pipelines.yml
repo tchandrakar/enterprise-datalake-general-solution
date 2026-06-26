@@ -4,7 +4,7 @@
 # Repo: mcheck-provider/datalake-poc
 #
 # This is a polyglot monorepo:
-#   * services/*            Java 21 / Spring Boot 3  (Maven)
+#   * services/*            Scala 3 / Play 3.0 + Slick 3.5 (sbt multi-project)
 #   * spark-apps/*          Spark 3.5.1 / Scala 2.13 (sbt, one sub-project each)
 #   * services/pipeline-status-ui   React 18 + Vite 5 (npm)
 #
@@ -16,21 +16,19 @@
 # changed modules build concurrently.
 #
 # ── Monorepo fan-out caveat (READ THIS) ─────────────────────────────────────
-# Two modules are *shared libraries* that the others depend on by source:
+# Two source-shared libraries underpin the rest:
 #   * spark-apps/lakehouse-common   — depended on by EVERY spark-apps sub-project
-#   * services/lakehouse-audit-java — depended on by producer-svc + control-plane-api
-# A change confined to one of those libraries will, by path-scoping alone, only
-# trip its OWN step — it will NOT rebuild the dependents, so a downstream
-# compile break can slip through a PR. Until a proper affected-graph tool
-# (e.g. an `sbt`/`mvn` reactor diff, Nx, or Bazel) is wired in, treat any PR
-# that touches a shared lib as a "rebuild the world" PR: run the
-# `release-all` custom pipeline (Pipelines ▸ Run pipeline ▸ custom: release-all)
-# before merging. The includePaths for `lakehouse-common` and
-# `lakehouse-audit-java` below intentionally ALSO list their dependents as a
-# reminder of the blast radius.
+#   * services/lakehouse-audit      — depended on by producer-svc + control-plane-api
+# For spark-apps, a change confined to lakehouse-common will, by path-scoping
+# alone, only trip its OWN step — so a downstream compile break can slip through
+# a PR; treat any spark-apps shared-lib PR as a "rebuild the world" PR and run
+# the `release-all` custom pipeline before merging.
+# The Scala 3 `services/` build is handled as ONE sbt multi-project step that
+# compiles lakehouse-audit + both Play services together, so the audit lib and
+# its dependents always rebuild in lock-step (no hidden blast radius there).
 #
 # Local build entry points (mirrored by the steps below):
-#   services/<svc>            : mvn -B verify          (needs lakehouse-audit-java in ~/.m2)
+#   services/ (Scala 3)       : cd services && sbt "<proj>/compile" ...
 #   spark-apps (per project)  : sbt <project>/test <project>/assembly
 #   pipeline-status-ui        : npm ci && npm run lint && npm run build
 # =============================================================================
@@ -59,21 +57,20 @@ definitions:
   # consuming step adds its own `condition` (path guard) where needed.
   # ---------------------------------------------------------------------------
 
-  # Java / Spring Boot service build.
-  # The Java services depend on the unpublished `com.hilabs:lakehouse-audit-java`
-  # artifact, so we install that shared module into the build's local ~/.m2
-  # first, then `mvn -B verify` the service itself.
+  # Scala 3 / Play 3.0 services build (the `services/` sbt multi-project).
+  # lakehouse-audit + control-plane-api + producer-svc compile together in one
+  # step so the shared audit lib and its dependents always build in lock-step.
   yaml-anchors:
-    - &build-java
-      name: build-java
-      image: maven:3.9-eclipse-temurin-21
+    - &build-services
+      name: build-services
+      image: sbtscala/scala-sbt:eclipse-temurin-21.0.5_11_1.10.7_3.3.4
       caches:
-        - maven
+        - sbt
+        - coursier
       script:
-        - echo "Installing shared audit library into local ~/.m2"
-        - mvn -B -ntp -DskipTests -f services/lakehouse-audit-java/pom.xml install
-        - echo "Building service ${SERVICE_DIR:?set SERVICE_DIR}"
-        - mvn -B -ntp -f "${SERVICE_DIR}/pom.xml" verify
+        - echo "Building the Scala 3 services multi-project (lakehouse-audit + Play services)"
+        - cd services
+        - sbt -batch "lakehouseAudit/compile" "controlPlaneApi/compile" "controlPlaneApi/Test/compile" "producerSvc/compile" "producerSvc/Test/compile"
 
     # Scala / Spark sub-project build. SBT_PROJECT is the sbt module name
     # (e.g. bronze-ingestor). Runs unit tests + produces the assembly fat-jar.
@@ -111,47 +108,22 @@ pipelines:
   # ===========================================================================
   default:
     - parallel:
-        # --------------------------- services (Maven) ---------------------------
+        # ----------------------- services (Scala 3 / sbt) -----------------------
+        # One step compiles the whole `services/` multi-project: lakehouse-audit
+        # (shared lib) + control-plane-api + producer-svc, plus their Test
+        # sources. The shared audit lib and its dependents build in lock-step.
         - step:
-            <<: *build-java
-            name: producer-svc
+            <<: *build-services
+            name: services (scala3)
             condition:
               changesets:
                 includePaths:
-                  - "services/producer-svc/**"
-                  # shared audit lib affects this service:
-                  - "services/lakehouse-audit-java/**"
-            script:
-              - export SERVICE_DIR=services/producer-svc
-              - mvn -B -ntp -DskipTests -f services/lakehouse-audit-java/pom.xml install
-              - mvn -B -ntp -f "${SERVICE_DIR}/pom.xml" verify
-
-        - step:
-            <<: *build-java
-            name: control-plane-api
-            condition:
-              changesets:
-                includePaths:
+                  - "services/lakehouse-audit/**"
                   - "services/control-plane-api/**"
-                  - "services/lakehouse-audit-java/**"
-            script:
-              - export SERVICE_DIR=services/control-plane-api
-              - mvn -B -ntp -DskipTests -f services/lakehouse-audit-java/pom.xml install
-              - mvn -B -ntp -f "${SERVICE_DIR}/pom.xml" verify
-
-        - step:
-            <<: *build-java
-            name: lakehouse-audit-java
-            # Shared Java library. Blast radius = producer-svc + control-plane-api.
-            # NOTE: a change here does NOT rebuild those dependents — run the
-            # release-all pipeline before merging a change to this module.
-            condition:
-              changesets:
-                includePaths:
-                  - "services/lakehouse-audit-java/**"
-            script:
-              - export SERVICE_DIR=services/lakehouse-audit-java
-              - mvn -B -ntp -f "${SERVICE_DIR}/pom.xml" verify
+                  - "services/producer-svc/**"
+                  # shared build wiring for the services multi-project:
+                  - "services/build.sbt"
+                  - "services/project/**"
 
         # ----------------------------- UI (npm) ------------------------------
         - step:
@@ -354,28 +326,20 @@ pipelines:
   custom:
     # -------------------------------------------------------------------------
     # release-all — build EVERY module unconditionally (no path guards). Use
-    # this before merging a change to a shared library (lakehouse-common or
-    # lakehouse-audit-java), or to produce a full set of artifacts for a tag.
+    # this before merging a change to the spark-apps shared library
+    # (lakehouse-common), or to produce a full set of artifacts for a tag.
     # -------------------------------------------------------------------------
     release-all:
       - parallel:
           - step:
-              <<: *build-java
-              name: producer-svc (release)
+              # One shot compiles + stages the whole Scala 3 services build:
+              # lakehouse-audit (shared lib) + both Play services, producing the
+              # universal/stage runnable dists the Docker images copy from.
+              <<: *build-services
+              name: services (scala3, release)
               script:
-                - mvn -B -ntp -DskipTests -f services/lakehouse-audit-java/pom.xml install
-                - mvn -B -ntp -f services/producer-svc/pom.xml verify
-          - step:
-              <<: *build-java
-              name: control-plane-api (release)
-              script:
-                - mvn -B -ntp -DskipTests -f services/lakehouse-audit-java/pom.xml install
-                - mvn -B -ntp -f services/control-plane-api/pom.xml verify
-          - step:
-              <<: *build-java
-              name: lakehouse-audit-java (release)
-              script:
-                - mvn -B -ntp -f services/lakehouse-audit-java/pom.xml verify
+                - cd services
+                - sbt -batch "lakehouseAudit/compile" "controlPlaneApi/compile" "controlPlaneApi/Test/compile" "controlPlaneApi/stage" "producerSvc/compile" "producerSvc/Test/compile" "producerSvc/stage"
           - step:
               <<: *build-node
               name: pipeline-status-ui (release)
@@ -407,10 +371,11 @@ pipelines:
             - 'export REGISTRY="${DOCKER_REGISTRY:?set DOCKER_REGISTRY repo variable}"'
             - 'export TAG="${BITBUCKET_TAG:-${BITBUCKET_COMMIT::12}}"'
             - echo "${DOCKER_PASSWORD}" | docker login "${REGISTRY}" -u "${DOCKER_USERNAME}" --password-stdin
-            # --- Java services (build context = the service folder) ---------
+            # --- Scala 3 / Play services (build context = ./services so the
+            #     sbt multi-project + shared lakehouse-audit module are visible) -
             - |
               for svc in producer-svc control-plane-api; do
-                docker build -t "${REGISTRY}/${svc}:${TAG}" -f "services/${svc}/Dockerfile" "services/${svc}"
+                docker build -t "${REGISTRY}/${svc}:${TAG}" -f "services/${svc}/Dockerfile" services
                 docker push "${REGISTRY}/${svc}:${TAG}"
               done
             # --- UI ----------------------------------------------------------

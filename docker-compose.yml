@@ -395,8 +395,11 @@ services:
   # =====================================================
   producer-svc:
     build:
-      context: ./services/producer-svc
-      dockerfile: Dockerfile
+      # Build context is ./services so the sbt multi-project build can see
+      # build.sbt, project/, and the shared lakehouse-audit module that
+      # producer-svc dependsOn. (Was ./services/producer-svc + Maven.)
+      context: ./services
+      dockerfile: producer-svc/Dockerfile
     image: lakehouse/producer-svc:dev
     container_name: producer-svc-mui
     hostname: producer-svc
@@ -415,6 +418,9 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE:               ${PRODUCER_PROFILE:-docker}
       SERVER_PORT:                          8090
+      HTTP_PORT:                            8090
+      # Play application secret (prod requirement). Override in real deployments.
+      APPLICATION_SECRET:                   ${APPLICATION_SECRET:-changeme-producer-svc-dev-secret-changeme-0123456789}
       PRODUCER_WATCH_DIR:                   ${PRODUCER_WATCH_DIR:-/landing/incoming}
       PRODUCER_PROCESSED_DIR:               ${PRODUCER_PROCESSED_DIR:-/landing/_processed}
       PRODUCER_FAILED_DIR:                  ${PRODUCER_FAILED_DIR:-/landing/_failed}
@@ -750,8 +756,11 @@ services:
   # =====================================================
   control-plane-api:
     build:
-      context: ./services/control-plane-api
-      dockerfile: Dockerfile
+      # Build context is ./services so the sbt multi-project build can see
+      # build.sbt, project/, and the shared lakehouse-audit module that
+      # control-plane-api dependsOn. (Was ./services/control-plane-api + Maven.)
+      context: ./services
+      dockerfile: control-plane-api/Dockerfile
     image: lakehouse/control-plane-api:dev
     container_name: control-plane-api-mui
     hostname: control-plane-api
@@ -770,6 +779,8 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE:               ${CONTROL_PLANE_PROFILE:-docker}
       SERVER_PORT:                          8086
+      # Play application secret (prod requirement). Override in real deployments.
+      APPLICATION_SECRET:                   ${APPLICATION_SECRET:-changeme-control-plane-api-dev-secret-changeme-0123456789}
       CONTROL_PLANE_DB_URL:                 jdbc:postgresql://postgres:5432/${CONTROL_PLANE_DB:-control_plane}
       CONTROL_PLANE_DB_USER:                ${CONTROL_PLANE_DB_USER:-control_plane}
       CONTROL_PLANE_DB_PASSWORD:            ${CONTROL_PLANE_DB_PASSWORD}

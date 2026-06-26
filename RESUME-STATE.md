@@ -1,5 +1,19 @@
 # RESUME STATE — NEW STACK SWAP (datalake-poc-material-ui)
 
+> **Update 2026-06-26 — backend is now pure Scala 3.** The control plane and
+> producer service have been ported from Java 21 / Spring Boot to **Scala 3 /
+> Play 3.0 + Slick 3.5 + Guice**, built as a single sbt multi-project at
+> `services/` (`lakehouseAudit`, `controlPlaneApi`, `producerSvc`); the old
+> Maven `lakehouse-audit-java` library is gone. The **generic, pluggable
+> orchestration model** (typed component/channel registry → derived + validated
+> DAG, replacing the hard-coded topology) is implemented in the control plane —
+> see `docs/04-generic-orchestration-design.md`. Build/deploy plumbing
+> (Dockerfiles, `docker-compose.yml`, `bitbucket-pipelines.yml`) now uses sbt
+> `stage` images built from the `./services` context. The host-launch notes
+> below predate the swap — to run the services now, use `sbt
+> "controlPlaneApi/stage"` / `"producerSvc/stage"` and launch
+> `target/universal/stage/bin/<app>` (or build the Docker images).
+
 The OLD `datalake-poc` stack was STOPPED + `docker compose down` (containers + `lakehouse` network removed; old volumes/data persist). Work is now the **fresh, separate `datalake-poc-mui` stack**. Resume cron `c68e62f3` (~1:42 AM) + this file are the fallback.
 
 ## NEW stack env (project `datalake-poc-mui`, network `lakehouse-mui`)

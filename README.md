@@ -12,12 +12,21 @@ A local, end-to-end proof-of-concept of an Apache Iceberg lakehouse for HiLabs p
 | Compute                | **Apache Spark 3.5.1** (Scala 2.13.14), 1 master + 1 worker         |
 | Interactive SQL        | **Trino 443** (single-node)                                         |
 | Streaming bus          | **Kafka 7.6** — `ingest.events.{nppes,dac,openpayments}`            |
-| Producer service       | Java 21 / Spring Boot 3.3 drop-watcher + REST replay                |
-| Control plane          | Java 21 / Spring Boot WebFlux — REST API for the UI                 |
+| Producer service       | Scala 3 / Play 3.0 + Slick 3.5 + Guice — drop-watcher + REST replay |
+| Control plane          | Scala 3 / Play 3.0 + Slick 3.5 + Guice — REST API for the UI        |
 | UI                     | React 18 + Vite 5 + MUI 5 + RTK Query (polling)                     |
 | Silver schema          | **FHIR R4 + US Core 6.x** (separate workflow generates DDLs)        |
 
 The full design lives in `docs/02-comprehensive-design-doc.md` and the per-layer deep-dives next to it.
+
+> **Backend stack note:** the control plane and producer service are now **pure
+> Scala 3 (Play 3.0 + Slick 3.5 + Guice)** — the previous Java 21 / Spring Boot
+> services and the Maven `lakehouse-audit-java` library have been retired in
+> favour of the Scala `lakehouse-audit` module and the single sbt multi-project
+> at `services/`. The control plane also implements the **generic, pluggable
+> orchestration model** (typed component/channel registry with a derived,
+> validated DAG instead of a hard-coded topology) — see
+> `docs/04-generic-orchestration-design.md`.
 
 ## Prerequisites
 
@@ -54,7 +63,7 @@ Then open:
                        +---------+--------+
                                  |  HTTPS / JSON
                        +---------v--------+
-                       | control-plane-api|   Spring Boot WebFlux
+                       | control-plane-api|   Play 3.0 / Scala 3
                        |   :8086          |   topology / status / browse / replay
                        +-+-----+-----+----+
                          |     |     |
@@ -88,9 +97,10 @@ Streams (Structured Streaming, one app per layer):
 
 ## Monorepo layout
 
-This is a polyglot monorepo. Java services live under `services/`, Spark/Scala
-jobs under `spark-apps/` (one sbt sub-project + container per job), infra
-bootstrap under `infra/`, and the authoritative design specs under `docs/`.
+This is a polyglot monorepo. The Scala 3 / Play services live under `services/`
+(one sbt multi-project: `lakehouseAudit` + the two Play apps + the React UI),
+Spark/Scala jobs under `spark-apps/` (one sbt sub-project + container per job),
+infra bootstrap under `infra/`, and the authoritative design specs under `docs/`.
 
 ```
 datalake-poc/
@@ -120,10 +130,11 @@ datalake-poc/
 │   ├── pointer-message.schema.json
 │   └── dataset-id.values.json
 │
-├── services/                    # Java 21 / Spring Boot 3  +  React UI
-│   ├── producer-svc/            #   drop-watcher → MinIO upload → Kafka pointer
-│   ├── control-plane-api/       #   WebFlux REST surface for the UI
-│   ├── lakehouse-audit-java/    #   shared audit lib (Java sibling of the Scala one)
+├── services/                    # Scala 3 / Play 3.0 (sbt multi-project) + React UI
+│   ├── build.sbt  project/      #   parent build (lakehouseAudit, controlPlaneApi, producerSvc)
+│   ├── producer-svc/            #   drop-watcher → MinIO upload → Kafka pointer (Play)
+│   ├── control-plane-api/       #   Play 3.0 REST surface for the UI
+│   ├── lakehouse-audit/         #   shared audit lib (Scala 3 + Slick)
 │   └── pipeline-status-ui/      #   React 18 + Vite + MUI control plane
 │
 └── spark-apps/                  # Spark 3.5.1 / Scala 2.13 (sbt multi-project)
@@ -158,9 +169,9 @@ module (see `bitbucket-pipelines.yml`).
 
 | Module | Language | Build tool | Image / Dockerfile |
 | --- | --- | --- | --- |
-| `services/producer-svc` | Java 21 (Spring Boot 3) | Maven (`mvn -B verify`) | `services/producer-svc/Dockerfile` |
-| `services/control-plane-api` | Java 21 (Spring Boot 3 WebFlux) | Maven (`mvn -B verify`) | `services/control-plane-api/Dockerfile` |
-| `services/lakehouse-audit-java` | Java 21 (library) | Maven (`mvn -B verify`) | — (installed to `~/.m2`, no image) |
+| `services/producer-svc` | Scala 3 (Play 3.0) | sbt (`producerSvc/stage`) | `services/producer-svc/Dockerfile` (context `./services`) |
+| `services/control-plane-api` | Scala 3 (Play 3.0) | sbt (`controlPlaneApi/stage`) | `services/control-plane-api/Dockerfile` (context `./services`) |
+| `services/lakehouse-audit` | Scala 3 (library) | sbt (`lakehouseAudit/compile`) | — (shared module, no image) |
 | `services/pipeline-status-ui` | React 18 / JS (Vite 5) | npm (`ci`+`lint`+`build`) | `services/pipeline-status-ui/Dockerfile` |
 | `spark-apps/lakehouse-common` | Scala 2.13 (library) | sbt (`test`) | — (shared lib, no image) |
 | `spark-apps/bronze-ingestor` | Scala 2.13 / Spark 3.5.1 | sbt (`test`+`assembly`) | `spark-apps/bronze-ingestor/Dockerfile` |
@@ -178,10 +189,12 @@ module (see `bitbucket-pipelines.yml`).
 | `spark-apps/gold-provider-ml-features` | Scala 2.13 / Spark 3.5.1 | sbt (`test`+`assembly`) | `spark-apps/gold-provider-ml-features/Dockerfile` |
 | `spark-apps/maintenance-job` | Scala 2.13 / Spark 3.5.1 | sbt (`test`+`assembly`) | `Dockerfile` + `Dockerfile.cron` (scheduler) |
 
-> **Shared-library fan-out:** `lakehouse-common` (Scala) and `lakehouse-audit-java`
-> (Java) are depended on by their respective siblings. CI path-scoping only
-> rebuilds the library's own step on a change, **not** the dependents — run the
-> `release-all` custom pipeline before merging a change to either shared lib.
+> **Shared-library fan-out:** `lakehouse-common` (spark-apps) is depended on by
+> every Spark sub-project; CI path-scoping only rebuilds its own step on a
+> change, **not** the dependents — run the `release-all` custom pipeline before
+> merging a change to it. The `services/` `lakehouse-audit` module has no such
+> caveat: the single Scala 3 services step compiles it together with both Play
+> apps, so it always rebuilds in lock-step with its dependents.
 
 ## Profiles
 
@@ -221,13 +234,15 @@ appear, check that its profile is enabled.
 
 - **Monorepo, many containers.** One repo, but every `services/*` app and every
   `spark-apps/*` job ships as its own image. There is no shared runtime — only
-  shared *libraries* (`lakehouse-common` in Scala, `lakehouse-audit-java` in
-  Java) and shared *contracts* (`schemas/`).
+  shared *libraries* (`lakehouse-common` for spark-apps, `lakehouse-audit` for
+  the Scala 3 services) and shared *contracts* (`schemas/`).
 - **Path-triggered CI.** A push only builds the modules it touched
   (`bitbucket-pipelines.yml` guards every step with `changesets.includePaths`).
-  Touching a shared library does **not** auto-rebuild dependents — run the
-  `release-all` pipeline for those PRs.
-- **Build entry points are uniform.** Java → `mvn -B verify`; Scala →
+  Touching the `spark-apps` shared library does **not** auto-rebuild dependents —
+  run the `release-all` pipeline for those PRs. (The `services/` build is one sbt
+  step covering all three modules, so its shared lib never needs that workaround.)
+- **Build entry points are uniform.** Scala 3 services → `cd services && sbt
+  "<proj>/compile"` (or `"<proj>/stage"` to package); Spark/Scala →
   `sbt <project>/test <project>/assembly`; UI → `npm ci && npm run lint && npm run build`.
 - **Naming.** sbt sub-project name, folder name, container name, and CI step
   name all match (e.g. `gold-provider-360` everywhere). Main classes follow

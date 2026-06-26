@@ -1,5 +1,18 @@
 # Datalake POC — Morning Completion Report
 
+> **Update 2026-06-26 — backend migrated to pure Scala 3.** The control plane and
+> producer service are now **Scala 3 / Play 3.0 + Slick 3.5 + Guice** (single sbt
+> multi-project at `services/`: `lakehouseAudit`, `controlPlaneApi`,
+> `producerSvc`); the Java 21 / Spring Boot services and the Maven
+> `lakehouse-audit-java` library have been retired. The **generic, pluggable
+> orchestration model** (typed component/channel registry → derived + validated
+> DAG instead of a hard-coded topology) is implemented in the control plane —
+> see [`04-generic-orchestration-design.md`](04-generic-orchestration-design.md).
+> Build/deploy plumbing (service Dockerfiles, `docker-compose.yml`,
+> `bitbucket-pipelines.yml`) now builds the services with sbt `stage` from the
+> `./services` context. `sbt "controlPlaneApi/stage" "producerSvc/stage"` packages
+> both apps. The status notes below predate this swap.
+
 **Status: CODE COMPLETE & COMMITTED LOCALLY.** Two human steps remain (push + boot/smoke-test), both documented below.
 _Last updated: 2026-06-05 early AM IST, by the overnight autonomous build._
 
