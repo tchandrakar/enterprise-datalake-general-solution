@@ -43,8 +43,17 @@ lazy val commonSettings = Seq(
   dependencyOverrides ++= Seq(
     "com.fasterxml.jackson.core"    % "jackson-databind"      % jacksonVersion,
     "com.fasterxml.jackson.core"    % "jackson-core"          % jacksonVersion,
-    "com.fasterxml.jackson.datatype"% "jackson-datatype-jsr310" % jacksonVersion
-  )
+    "com.fasterxml.jackson.core"    % "jackson-annotations"   % jacksonVersion,
+    "com.fasterxml.jackson.datatype"% "jackson-datatype-jsr310" % jacksonVersion,
+    // Play pulls jackson-module-scala 2.14.x; align it with the databind override
+    // above so its strict databind-version check passes (else logback JSON config
+    // fails to load at runtime with a JsonMappingException).
+    "com.fasterxml.jackson.module" %% "jackson-module-scala"  % jacksonVersion
+  ),
+  // Force the ScalaTest runner so specs are actually discovered/run under Play 3 / Scala 3
+  // (with only scalatestplus-play on the classpath, sbt found 0 suites).
+  libraryDependencies += "org.scalatest" %% "scalatest" % "3.2.19" % Test,
+  Test / testFrameworks := Seq(TestFramework("org.scalatest.tools.Framework"))
 )
 
 // ---------------------------------------------------------------------------

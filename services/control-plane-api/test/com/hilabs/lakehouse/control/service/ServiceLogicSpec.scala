@@ -1,6 +1,6 @@
 package com.hilabs.lakehouse.control.service
 
-import com.hilabs.lakehouse.control.config.{IngestionProps, TrinoProps}
+import com.hilabs.lakehouse.control.config.{IngestionProps, ProducerProps, TrinoProps}
 import com.hilabs.lakehouse.control.exception.BadRequestException
 import com.hilabs.lakehouse.control.models.QueryRequest
 import com.typesafe.config.ConfigFactory
@@ -34,8 +34,12 @@ class ServiceLogicSpec extends AnyFunSuite with Matchers:
       |  { pattern = "op_dtl_gnrl",       match = "prefix",   datasetId = "op_general_payments_yearly" }
       |]""".stripMargin))
 
+  // Real ProducerProps (all keys default off an empty producer block) — the
+  // IngestionServiceImpl ctor eagerly reads producerProps.timeoutMs.
+  private val producerProps =
+    new ProducerProps(Configuration(ConfigFactory.parseString("producer {}")))
   private val ingestion =
-    new IngestionServiceImpl(null, null, null, new IngestionProps(ingestionConf), null)(using
+    new IngestionServiceImpl(null, producerProps, null, new IngestionProps(ingestionConf), null)(using
       scala.concurrent.ExecutionContext.global)
 
   test("dataset inference: nppes monthly npi") {
