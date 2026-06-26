@@ -326,6 +326,161 @@ function normalizeSeries(s) {
   return { nodeId: s?.nodeId, metric: s?.metric, values: points }
 }
 
+// ---------------------------------------------------------------------------
+// Orchestration normalizers (docs/04 §6). These backend contracts are stable
+// camelCase JSON, so the normalizers are mostly pass-through with defensive
+// array/object defaults — the same approach used for /events + /transform-
+// definitions. They never null-check downstream because we normalize once here.
+// ---------------------------------------------------------------------------
+
+/** ComponentType[] -> the pluggable palette catalog. */
+function normalizeComponentTypes(list) {
+  const arr = Array.isArray(list) ? list : []
+  return {
+    componentTypes: arr.map(t => ({
+      id: t.id,
+      kind: t.kind,
+      defaultLayer: t.defaultLayer,
+      label: t.label || t.id,
+      icon: t.icon,
+      capabilitySlots: t.capabilitySlots || {
+        canEmit: false,
+        canConsume: false,
+        canRead: false,
+        canWrite: false,
+      },
+      settingsSchema: Array.isArray(t.settingsSchema) ? t.settingsSchema : [],
+      drilldownTabs: Array.isArray(t.drilldownTabs) ? t.drilldownTabs : [],
+      enabled: t.enabled !== false,
+    })),
+  }
+}
+
+/** Component (capability instance) -> stable shape; capability quad always present. */
+function normalizeComponent(c) {
+  if (!c) return null
+  const cap = c.capability || {}
+  const consume = cap.consumesTopics || {}
+  return {
+    id: c.id,
+    typeId: c.typeId,
+    kind: c.kind,
+    layer: c.layer,
+    label: c.label || c.id,
+    icon: c.icon,
+    capability: {
+      emitsTopics: cap.emitsTopics || [],
+      consumesTopics: {
+        literal: consume.literal || [],
+        pattern: consume.pattern || null,
+      },
+      readsTables: cap.readsTables || [],
+      writesTables: cap.writesTables || [],
+    },
+    capabilityMode: c.capabilityMode || 'static',
+    capabilitySource: c.capabilitySource,
+    jobId: c.jobId,
+    containerName: c.containerName,
+    sparkUiUrl: c.sparkUiUrl,
+    override: !!c.override,
+    meta: c.meta || {},
+    enabled: c.enabled !== false,
+  }
+}
+
+/** Channel -> stable shape (KAFKA_TOPIC | ICEBERG_TABLE). */
+function normalizeChannel(c) {
+  if (!c) return null
+  return {
+    id: c.id,
+    channelType: c.channelType,
+    topicName: c.topicName,
+    namespace: c.namespace,
+    tableName: c.tableName,
+    meta: c.meta || {},
+    enabled: c.enabled !== false,
+  }
+}
+
+/** OrchestrationDefinition -> stable shape; definition body kept verbatim. */
+function normalizeOrchestration(o) {
+  if (!o) return null
+  const def = o.definition || {}
+  return {
+    id: o.id,
+    name: o.name || o.id,
+    version: num(o.version) ?? 1,
+    enabled: !!o.enabled,
+    createdBy: o.createdBy,
+    createdAt: o.createdAt,
+    updatedAt: o.updatedAt,
+    componentIds: def.componentIds || [],
+    layerOrder: def.layerOrder || [],
+    schedule: def.schedule || null,
+    definition: def,
+  }
+}
+
+/** GraphView envelope (same as topology) + a violations[] array (docs/04 §6). */
+function normalizeGraph(g) {
+  const base = normalizeTopology(g)
+  // Carry the per-node `ports` + capability through (normalizeTopology drops
+  // unknown fields), and the top-level violations[].
+  const nodes = (g?.nodes || []).map((n, i) => ({
+    ...base.nodes[i],
+    ports: Array.isArray(n.ports) ? n.ports : [],
+    capability: n.capability,
+    typeId: n.typeId,
+    channel: !!n.channel,
+    dataKind: n.dataKind,
+  }))
+  const edges = (g?.edges || []).map(e => ({
+    id: e.id || `${e.source}->${e.target}`,
+    source: e.source,
+    target: e.target,
+    label: e.label,
+    dataKind: e.dataKind,
+    identity: e.identity,
+    typingViolation: !!e.typingViolation,
+    violatedRule: e.violatedRule,
+  }))
+  return {
+    ...base,
+    nodes,
+    edges,
+    violations: Array.isArray(g?.violations) ? g.violations : [],
+    order: Array.isArray(g?.order) ? g.order : [],
+  }
+}
+
+/** OrchestrationRun[] (+ steps) -> run-history rows. */
+function normalizeRuns(list) {
+  const arr = Array.isArray(list) ? list : []
+  return {
+    runs: arr.map(r => ({
+      id: r.id,
+      orchestrationId: r.orchestrationId,
+      version: num(r.version),
+      state: r.state, // PENDING|RUNNING|COMPLETED|FAILED|CANCELLED
+      startedAt: r.startedAt,
+      finishedAt: r.finishedAt,
+      triggeredBy: r.triggeredBy,
+      error: r.error,
+      steps: (r.steps || []).map(s => ({
+        id: s.id,
+        componentId: s.componentId,
+        ordinal: num(s.ordinal),
+        state: s.state, // PENDING|STARTED|DONE|FAILED|SKIPPED
+        attempt: num(s.attempt),
+        submissionId: s.submissionId,
+        startedAt: s.startedAt,
+        finishedAt: s.finishedAt,
+        error: s.error,
+      })),
+    })),
+  }
+}
+
 /**
  * pipelineApi — RTK Query slice for the control-plane-api backend.
  *
@@ -350,6 +505,12 @@ export const pipelineApi = createApi({
     'NodeLogs',
     'Events',
     'Transforms',
+    'ComponentType',
+    'Component',
+    'Channel',
+    'Orchestration',
+    'OrchestrationRuns',
+    'Graph',
   ],
   endpoints: build => ({
     // --- Pipeline view ----------------------------------------------------
@@ -598,6 +759,243 @@ export const pipelineApi = createApi({
       invalidatesTags: ['Transforms'],
     }),
 
+    // --- Generic orchestration: component-type catalog (pluggable palette) --
+    // Replaces the hardcoded NODE_PALETTE. AddNodeDialog + NodeSettingsPanel +
+    // the validator slot-rules all read this at runtime (docs/04 §2.4, §7.3).
+    getComponentTypes: build.query({
+      query: () => ({
+        url: '/orchestration/component-types',
+        method: 'GET',
+      }),
+      transformResponse: normalizeComponentTypes,
+      providesTags: ['ComponentType'],
+    }),
+    getComponentType: build.query({
+      query: ({ id }) => ({
+        url: `/orchestration/component-types/${encodeURIComponent(id)}`,
+        method: 'GET',
+      }),
+      transformResponse: normalizeComponentTypes,
+      providesTags: (_r, _e, { id }) => [{ type: 'ComponentType', id }],
+    }),
+    saveComponentType: build.mutation({
+      // No id → create (POST); id present → update (PUT). The type-authoring
+      // modal POSTs a brand-new ComponentType with zero frontend edits.
+      query: ({ id, type }) =>
+        id
+          ? {
+              url: `/orchestration/component-types/${encodeURIComponent(id)}`,
+              method: 'PUT',
+              data: type,
+            }
+          : {
+              url: '/orchestration/component-types',
+              method: 'POST',
+              data: type,
+            },
+      invalidatesTags: ['ComponentType'],
+    }),
+    deleteComponentType: build.mutation({
+      query: ({ id }) => ({
+        url: `/orchestration/component-types/${encodeURIComponent(id)}`,
+        method: 'DELETE',
+      }),
+      invalidatesTags: ['ComponentType'],
+    }),
+
+    // --- Generic orchestration: component (capability) instances -----------
+    getComponents: build.query({
+      query: ({ kind } = {}) => ({
+        url: '/orchestration/components',
+        method: 'GET',
+        params: kind ? { kind } : {},
+      }),
+      transformResponse: list => ({
+        components: (Array.isArray(list) ? list : [])
+          .map(normalizeComponent)
+          .filter(Boolean),
+      }),
+      providesTags: ['Component'],
+    }),
+    getComponent: build.query({
+      query: ({ id }) => ({
+        url: `/orchestration/components/${encodeURIComponent(id)}`,
+        method: 'GET',
+      }),
+      transformResponse: normalizeComponent,
+      providesTags: (_r, _e, { id }) => [{ type: 'Component', id }],
+    }),
+    saveComponent: build.mutation({
+      // Server validates R1–R7 on write and 400s with a structured violations[].
+      query: ({ id, component }) =>
+        id
+          ? {
+              url: `/orchestration/components/${encodeURIComponent(id)}`,
+              method: 'PUT',
+              data: component,
+            }
+          : {
+              url: '/orchestration/components',
+              method: 'POST',
+              data: component,
+            },
+      // Capability edits change the derived graph → also bust Graph.
+      invalidatesTags: ['Component', 'Graph'],
+    }),
+    deleteComponent: build.mutation({
+      query: ({ id }) => ({
+        url: `/orchestration/components/${encodeURIComponent(id)}`,
+        method: 'DELETE',
+      }),
+      invalidatesTags: ['Component', 'Graph'],
+    }),
+
+    // --- Generic orchestration: typed channels (topics + tables) -----------
+    getChannels: build.query({
+      query: ({ type } = {}) => ({
+        url: '/orchestration/channels',
+        method: 'GET',
+        params: type ? { type } : {},
+      }),
+      transformResponse: list => ({
+        channels: (Array.isArray(list) ? list : [])
+          .map(normalizeChannel)
+          .filter(Boolean),
+      }),
+      providesTags: ['Channel'],
+    }),
+    saveChannel: build.mutation({
+      query: ({ id, channel }) =>
+        id
+          ? {
+              url: `/orchestration/channels/${encodeURIComponent(id)}`,
+              method: 'PUT',
+              data: channel,
+            }
+          : {
+              url: '/orchestration/channels',
+              method: 'POST',
+              data: channel,
+            },
+      invalidatesTags: ['Channel', 'Graph'],
+    }),
+    deleteChannel: build.mutation({
+      query: ({ id }) => ({
+        url: `/orchestration/channels/${encodeURIComponent(id)}`,
+        method: 'DELETE',
+      }),
+      invalidatesTags: ['Channel', 'Graph'],
+    }),
+
+    // --- Generic orchestration: named, versioned compositions --------------
+    // Modeled 1:1 on the transform-definition CRUD above (docs/04 §7.4).
+    getOrchestrations: build.query({
+      query: ({ enabled } = {}) => ({
+        url: '/orchestrations',
+        method: 'GET',
+        params: enabled === undefined ? {} : { enabled },
+      }),
+      transformResponse: list => ({
+        orchestrations: (Array.isArray(list) ? list : [])
+          .map(normalizeOrchestration)
+          .filter(Boolean),
+      }),
+      providesTags: ['Orchestration'],
+    }),
+    getOrchestration: build.query({
+      query: ({ id }) => ({
+        url: `/orchestrations/${encodeURIComponent(id)}`,
+        method: 'GET',
+      }),
+      transformResponse: normalizeOrchestration,
+      providesTags: (_r, _e, { id }) => [{ type: 'Orchestration', id }],
+    }),
+    saveOrchestration: build.mutation({
+      // POST runs the full validate → 400 on BLOCK violations server-side.
+      query: ({ id, orchestration }) =>
+        id
+          ? {
+              url: `/orchestrations/${encodeURIComponent(id)}`,
+              method: 'PUT',
+              data: orchestration,
+            }
+          : {
+              url: '/orchestrations',
+              method: 'POST',
+              data: orchestration,
+            },
+      invalidatesTags: (_r, _e, { id }) =>
+        id
+          ? ['Orchestration', 'Graph', { type: 'Orchestration', id }]
+          : ['Orchestration', 'Graph'],
+    }),
+    deleteOrchestration: build.mutation({
+      query: ({ id }) => ({
+        url: `/orchestrations/${encodeURIComponent(id)}`,
+        method: 'DELETE',
+      }),
+      invalidatesTags: ['Orchestration', 'Graph'],
+    }),
+    // Pre-check: returns { violations[] } without persisting (docs/04 §6).
+    validateOrchestration: build.mutation({
+      query: ({ id }) => ({
+        url: `/orchestrations/${encodeURIComponent(id)}/validate`,
+        method: 'POST',
+      }),
+      transformResponse: r => ({
+        violations: Array.isArray(r?.violations) ? r.violations : [],
+        ok: !!r?.ok,
+      }),
+    }),
+    runOrchestration: build.mutation({
+      query: ({ id }) => ({
+        url: `/orchestrations/${encodeURIComponent(id)}/run`,
+        method: 'POST',
+        data: { triggeredBy: 'ui' },
+      }),
+      invalidatesTags: (_r, _e, { id }) => [
+        'Jobs',
+        'Status',
+        'OrchestrationRuns',
+        { type: 'OrchestrationRuns', id },
+      ],
+    }),
+    stopOrchestration: build.mutation({
+      query: ({ id }) => ({
+        url: `/orchestrations/${encodeURIComponent(id)}/stop`,
+        method: 'POST',
+        data: { triggeredBy: 'ui' },
+      }),
+      invalidatesTags: (_r, _e, { id }) => [
+        'Jobs',
+        'Status',
+        'OrchestrationRuns',
+        { type: 'OrchestrationRuns', id },
+      ],
+    }),
+    getOrchestrationRuns: build.query({
+      query: ({ id }) => ({
+        url: `/orchestrations/${encodeURIComponent(id)}/runs`,
+        method: 'GET',
+      }),
+      transformResponse: normalizeRuns,
+      providesTags: (_r, _e, { id }) => [{ type: 'OrchestrationRuns', id }],
+    }),
+
+    // --- Derived graph (generic replacement for the static topology) -------
+    // Same envelope as pipeline/topology + a violations[] array. Edges are
+    // DERIVED; node ids match status so the existing 2s overlay keeps working.
+    getOrchestrationGraph: build.query({
+      query: ({ orchestrationId } = {}) => ({
+        url: '/orchestration/graph',
+        method: 'GET',
+        params: orchestrationId ? { orchestrationId } : {},
+      }),
+      transformResponse: normalizeGraph,
+      providesTags: ['Graph'],
+      keepUnusedDataFor: 120,
+    }),
+
     // --- Jobs (Spark Master REST) ----------------------------------------
     getJobs: build.query({
       query: () => ({ url: '/jobs', method: 'GET' }),
@@ -691,6 +1089,27 @@ export const {
   useGetTransformQuery,
   useSaveTransformMutation,
   useDeleteTransformMutation,
+  // generic orchestration
+  useGetComponentTypesQuery,
+  useGetComponentTypeQuery,
+  useSaveComponentTypeMutation,
+  useDeleteComponentTypeMutation,
+  useGetComponentsQuery,
+  useGetComponentQuery,
+  useSaveComponentMutation,
+  useDeleteComponentMutation,
+  useGetChannelsQuery,
+  useSaveChannelMutation,
+  useDeleteChannelMutation,
+  useGetOrchestrationsQuery,
+  useGetOrchestrationQuery,
+  useSaveOrchestrationMutation,
+  useDeleteOrchestrationMutation,
+  useValidateOrchestrationMutation,
+  useRunOrchestrationMutation,
+  useStopOrchestrationMutation,
+  useGetOrchestrationRunsQuery,
+  useGetOrchestrationGraphQuery,
   useGetJobsQuery,
   useJobActionMutation,
   useReplayIngestMutation,

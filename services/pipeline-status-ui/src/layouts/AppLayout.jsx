@@ -24,6 +24,7 @@ import DashboardOutlinedIcon from '@mui/icons-material/DashboardOutlined'
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined'
 import TableChartOutlinedIcon from '@mui/icons-material/TableChartOutlined'
 import TransformOutlinedIcon from '@mui/icons-material/TransformOutlined'
+import SchemaOutlinedIcon from '@mui/icons-material/SchemaOutlined'
 import SearchOutlinedIcon from '@mui/icons-material/SearchOutlined'
 import MemoryOutlinedIcon from '@mui/icons-material/MemoryOutlined'
 import HubOutlinedIcon from '@mui/icons-material/HubOutlined'
@@ -69,6 +70,7 @@ const NAV_ICONS = {
   pipeline: AccountTreeOutlinedIcon,
   tables: TableChartOutlinedIcon,
   transforms: TransformOutlinedIcon,
+  orchestrations: SchemaOutlinedIcon,
   query: SearchOutlinedIcon,
   jobs: MemoryOutlinedIcon,
   kafka: HubOutlinedIcon,

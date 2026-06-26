@@ -48,6 +48,12 @@ export const TransformsPage = Loadable(
 export const TransformBuilder = Loadable(
   lazy(() => import('../pages/Transforms/TransformBuilder'))
 )
+export const OrchestrationsPage = Loadable(
+  lazy(() => import('../pages/Orchestrations/OrchestrationsPage'))
+)
+export const OrchestrationEditor = Loadable(
+  lazy(() => import('../pages/Orchestrations/OrchestrationEditor'))
+)
 export const JobsPage = Loadable(lazy(() => import('../pages/Jobs/JobsPage')))
 export const KafkaPage = Loadable(
   lazy(() => import('../pages/Kafka/KafkaPage'))

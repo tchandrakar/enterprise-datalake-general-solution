@@ -44,7 +44,7 @@ import { layerGroupOf } from './topologyOverlay'
  */
 
 // One nodeType/edgeType registered per `type` string the canvas emits.
-const nodeTypes = {
+const DEFAULT_NODE_TYPES = {
   source: DagFlowNode,
   service: DagFlowNode,
   topic: DagFlowNode,
@@ -55,7 +55,7 @@ const nodeTypes = {
   custom: DagFlowNode,
 }
 
-const edgeTypes = {
+const DEFAULT_EDGE_TYPES = {
   flow: DagFlowEdge,
 }
 
@@ -68,8 +68,8 @@ const ANIMATED_STATES = new Set([
   'lagging',
 ])
 
-function resolveType(kind) {
-  return nodeTypes[kind] ? kind : 'service'
+function resolveType(kind, nodeTypes) {
+  return nodeTypes[kind] ? kind : Object.keys(nodeTypes)[0] || 'service'
 }
 
 /**
@@ -128,6 +128,18 @@ function ReactFlowDagInner({
   onDeleteNode = undefined,
   onInsertOnEdge = undefined,
   fitSignal = 0,
+  // --- additive, opt-in overrides (used by the orchestration canvas) -------
+  // Custom node/edge renderers (e.g. typed-handle nodes). When omitted the DAG
+  // behaves EXACTLY as before for the existing Pipeline page.
+  nodeTypes = DEFAULT_NODE_TYPES,
+  edgeTypes = DEFAULT_EDGE_TYPES,
+  // Connection lifecycle for compatibility-aware wiring.
+  onConnectStart = undefined,
+  onConnectEnd = undefined,
+  isValidConnection = undefined,
+  // Extra data merged into every node's `data` (e.g. the active drag's source
+  // port so each node can dim/highlight its own incompatible IN handles).
+  extraNodeData = undefined,
 }) {
   const theme = useTheme()
   const reactFlow = useReactFlow()
@@ -177,10 +189,11 @@ function ReactFlowDagInner({
       const inFocus = !focusSet || focusSet.has(n.id)
       return {
         id: n.id,
-        type: resolveType(n.kind),
+        type: resolveType(n.kind, nodeTypes),
         data: {
           ...n,
           ...live,
+          ...(extraNodeData || {}),
           nodeId: n.id,
           horizontal: isHorizontal,
           dimmed: !inFocus,
@@ -205,15 +218,28 @@ function ReactFlowDagInner({
       )
       const focused = !!focusEdges && focusEdges.has(e.id)
       const dimmed = !!focusEdges && !focused
+      // Typing-violation / override edges render red-dashed with a rule tooltip
+      // (R15) — color overrides the layer color so the violation is unmissable.
+      const violation = !!e.typingViolation
+      const edgeColor = violation ? theme.palette.error.main : color
       return {
         id: e.id,
         source: e.source,
         target: e.target,
         type: 'flow',
-        animated: animated && !dimmed,
+        animated: animated && !dimmed && !violation,
         deletable: editMode,
-        data: { editMode, onInsertOnEdge, color, focused, dimmed },
-        markerEnd: { type: MarkerType.ArrowClosed, color },
+        data: {
+          editMode,
+          onInsertOnEdge,
+          color: edgeColor,
+          focused,
+          dimmed,
+          violation,
+          violatedRule: e.violatedRule,
+          dataKind: e.dataKind,
+        },
+        markerEnd: { type: MarkerType.ArrowClosed, color: edgeColor },
       }
     })
 
@@ -239,6 +265,8 @@ function ReactFlowDagInner({
     focusSet,
     focusEdges,
     focusNodeId,
+    nodeTypes,
+    extraNodeData,
   ])
 
   const [nodes, setNodes, onNodesChange] = useNodesState(computed.nodes)
@@ -369,6 +397,9 @@ function ReactFlowDagInner({
       onPaneClick={clearFocus}
       onNodeDragStop={handleNodeDragStop}
       onConnect={handleConnect}
+      onConnectStart={onConnectStart}
+      onConnectEnd={onConnectEnd}
+      isValidConnection={isValidConnection}
       onNodesDelete={onNodesDelete}
       onEdgesDelete={onEdgesDelete}
       nodesDraggable
@@ -438,6 +469,12 @@ ReactFlowDagInner.propTypes = {
   onDeleteNode: PropTypes.func,
   onInsertOnEdge: PropTypes.func,
   fitSignal: PropTypes.number,
+  nodeTypes: PropTypes.object,
+  edgeTypes: PropTypes.object,
+  onConnectStart: PropTypes.func,
+  onConnectEnd: PropTypes.func,
+  isValidConnection: PropTypes.func,
+  extraNodeData: PropTypes.object,
 }
 
 export default function ReactFlowDag(props) {

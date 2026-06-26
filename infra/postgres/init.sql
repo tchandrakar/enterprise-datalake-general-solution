@@ -136,6 +136,119 @@ CREATE TABLE IF NOT EXISTS transform_definition (
 );
 CREATE INDEX IF NOT EXISTS ix_transform_def_layer ON transform_definition(layer);
 
+-- =========================================================
+--  GENERIC ORCHESTRATION MODEL (docs/04 §5, tables A–G)
+--
+--  Stop storing the DAG. Store typed component capability descriptors + typed
+--  channels (Kafka topics + Iceberg tables) and DERIVE the edge set as a pure
+--  function of declared capabilities. There is deliberately NO `edge` table —
+--  edges are a derived view (the optional `derived_edge` cache below is rebuilt
+--  from capabilities, never authored). Each authoritative payload lives in a
+--  `*_json`/JSONB column with denormalized filter columns, mirroring
+--  transform_definition. control-plane-api degrades to an in-memory store when
+--  this DB is unavailable (see the *Repository classes).
+-- =========================================================
+
+-- (A) Pluggable type/palette catalog — replaces the hardcoded NODE_PALETTE.
+CREATE TABLE IF NOT EXISTS component_type (
+    id              TEXT        PRIMARY KEY,              -- e.g. 'kafka_topic', 'spark_streaming_transformer'
+    kind            TEXT        NOT NULL,
+    default_layer   TEXT,
+    descriptor      JSONB       NOT NULL,                 -- capabilitySlots + settingsSchema + drilldownTabs (authoritative)
+    enabled         BOOLEAN     NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_component_type_kind ON component_type(kind);
+
+-- (B) Component instances — authoritative capability quad lives in `capability` JSONB.
+CREATE TABLE IF NOT EXISTS component (
+    id               TEXT        PRIMARY KEY,
+    type_id          TEXT        NOT NULL,                -- → component_type.id (validated in app, R1)
+    kind             TEXT        NOT NULL,
+    layer            TEXT,
+    label            TEXT,
+    capability       JSONB       NOT NULL,                -- {emitsTopics,consumesTopics,readsTables,writesTables}
+    capability_mode  TEXT        NOT NULL DEFAULT 'static', -- 'static' | 'dynamic'
+    capability_source TEXT,                               -- e.g. 'transform_definition'
+    job_id           TEXT,
+    container_name   TEXT,
+    spark_ui_url     TEXT,
+    descriptor       JSONB       NOT NULL,                -- full ComponentDescriptor JSON (authoritative)
+    meta             JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    enabled          BOOLEAN     NOT NULL DEFAULT TRUE,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_component_kind  ON component(kind);
+CREATE INDEX IF NOT EXISTS ix_component_layer ON component(layer);
+
+-- (C) Typed channels (Kafka topics + Iceberg tables). Edges are derived against these.
+CREATE TABLE IF NOT EXISTS channel (
+    id            TEXT        PRIMARY KEY,
+    channel_type  TEXT        NOT NULL CHECK (channel_type IN ('KAFKA_TOPIC','ICEBERG_TABLE')),
+    topic_name    TEXT,                                   -- when KAFKA_TOPIC
+    namespace     TEXT,                                   -- when ICEBERG_TABLE
+    table_name    TEXT,                                   -- when ICEBERG_TABLE
+    descriptor    JSONB       NOT NULL,                   -- full Channel JSON (authoritative)
+    meta          JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    enabled       BOOLEAN     NOT NULL DEFAULT TRUE,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_channel_type ON channel(channel_type);
+
+-- (D) Named, versioned orchestration compositions — modeled 1:1 on transform_definition.
+CREATE TABLE IF NOT EXISTS orchestration_definition (
+    id            TEXT        PRIMARY KEY,
+    name          TEXT        NOT NULL,
+    version       INT         NOT NULL DEFAULT 1,
+    definition    JSONB       NOT NULL,                   -- {componentIds[], layerOrder[], schedule?} (authoritative)
+    enabled       BOOLEAN     NOT NULL DEFAULT FALSE,
+    created_by    TEXT,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (name, version)
+);
+CREATE INDEX IF NOT EXISTS ix_orch_def_enabled ON orchestration_definition(enabled);
+
+-- (E) Run + (F) run-step status plane — the observability hole hipr-api/BatchLoad lacked.
+CREATE TABLE IF NOT EXISTS orchestration_run (
+    id               BIGSERIAL   PRIMARY KEY,
+    orchestration_id TEXT        NOT NULL,
+    version          INT         NOT NULL,
+    state            TEXT        NOT NULL,                -- PENDING|RUNNING|COMPLETED|FAILED|CANCELLED
+    started_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finished_at      TIMESTAMPTZ,
+    triggered_by     TEXT,
+    error            TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_orch_run_orch ON orchestration_run(orchestration_id, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS orchestration_run_step (
+    id            BIGSERIAL   PRIMARY KEY,
+    run_id        BIGINT      NOT NULL REFERENCES orchestration_run(id),
+    component_id  TEXT        NOT NULL,
+    ordinal       INT         NOT NULL,                   -- from topological sort of derived edges
+    state         TEXT        NOT NULL,                   -- PENDING|STARTED|DONE|FAILED|SKIPPED
+    attempt       INT         NOT NULL DEFAULT 1,
+    submission_id TEXT,                                   -- Spark REST submissionId (links to job_runs)
+    started_at    TIMESTAMPTZ,
+    finished_at   TIMESTAMPTZ,
+    error         TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_orch_run_step_run ON orchestration_run_step(run_id, ordinal);
+
+-- (G) OPTIONAL read-through cache for very large graphs. Rebuilt from capabilities, never authored.
+CREATE TABLE IF NOT EXISTS derived_edge (
+    orchestration_id TEXT NOT NULL,
+    source_id        TEXT NOT NULL,
+    channel_id       TEXT NOT NULL,
+    target_id        TEXT NOT NULL,
+    derived_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (orchestration_id, source_id, channel_id, target_id)
+);
+
 GRANT ALL ON ALL TABLES    IN SCHEMA public TO control_plane;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO control_plane;
 

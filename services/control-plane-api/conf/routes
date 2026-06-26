@@ -59,6 +59,48 @@ PUT     /api/v1/transform-definitions/:id                       com.hilabs.lakeh
 DELETE  /api/v1/transform-definitions/:id                       com.hilabs.lakehouse.control.web.TransformDefinitionController.delete(id: String)
 GET     /internal/transform-definitions                         com.hilabs.lakehouse.control.web.TransformDefinitionController.listEnabled(layer: Option[String])
 
+# =========================================================
+#  GENERIC ORCHESTRATION MODEL (docs/04 §6) — additive; the static
+#  GET /api/v1/pipeline/topology above is preserved (Phase 5 cutover deferred).
+# =========================================================
+
+# ---- component types (pluggable palette catalog) ---------------------------
+GET     /api/v1/orchestration/component-types                    com.hilabs.lakehouse.control.web.orchestration.ComponentTypeController.list
+GET     /api/v1/orchestration/component-types/:id                com.hilabs.lakehouse.control.web.orchestration.ComponentTypeController.get(id: String)
+POST    /api/v1/orchestration/component-types                    com.hilabs.lakehouse.control.web.orchestration.ComponentTypeController.create
+PUT     /api/v1/orchestration/component-types/:id                com.hilabs.lakehouse.control.web.orchestration.ComponentTypeController.update(id: String)
+DELETE  /api/v1/orchestration/component-types/:id                com.hilabs.lakehouse.control.web.orchestration.ComponentTypeController.delete(id: String)
+
+# ---- components (capability instances) -------------------------------------
+GET     /api/v1/orchestration/components                         com.hilabs.lakehouse.control.web.orchestration.ComponentController.list(kind: Option[String])
+GET     /api/v1/orchestration/components/:id                     com.hilabs.lakehouse.control.web.orchestration.ComponentController.get(id: String)
+POST    /api/v1/orchestration/components                         com.hilabs.lakehouse.control.web.orchestration.ComponentController.create
+PUT     /api/v1/orchestration/components/:id                     com.hilabs.lakehouse.control.web.orchestration.ComponentController.update(id: String)
+DELETE  /api/v1/orchestration/components/:id                     com.hilabs.lakehouse.control.web.orchestration.ComponentController.delete(id: String)
+
+# ---- channels (kafka topics + iceberg tables) ------------------------------
+GET     /api/v1/orchestration/channels                           com.hilabs.lakehouse.control.web.orchestration.ChannelController.list(type: Option[String])
+POST    /api/v1/orchestration/channels                           com.hilabs.lakehouse.control.web.orchestration.ChannelController.create
+PUT     /api/v1/orchestration/channels/:id                       com.hilabs.lakehouse.control.web.orchestration.ChannelController.update(id: String)
+DELETE  /api/v1/orchestration/channels/:id                       com.hilabs.lakehouse.control.web.orchestration.ChannelController.delete(id: String)
+
+# ---- derived graph (the GENERIC replacement for the static topology) -------
+GET     /api/v1/orchestration/graph                              com.hilabs.lakehouse.control.web.orchestration.GraphController.graph(orchestrationId: Option[String])
+
+# ---- orchestrations (named, versioned compositions) ------------------------
+GET     /api/v1/orchestrations                                   com.hilabs.lakehouse.control.web.orchestration.OrchestrationController.list(enabled: Option[Boolean])
+GET     /api/v1/orchestrations/:id                               com.hilabs.lakehouse.control.web.orchestration.OrchestrationController.get(id: String)
+POST    /api/v1/orchestrations                                   com.hilabs.lakehouse.control.web.orchestration.OrchestrationController.create
+PUT     /api/v1/orchestrations/:id                               com.hilabs.lakehouse.control.web.orchestration.OrchestrationController.update(id: String)
+DELETE  /api/v1/orchestrations/:id                               com.hilabs.lakehouse.control.web.orchestration.OrchestrationController.delete(id: String)
+POST    /api/v1/orchestrations/:id/validate                      com.hilabs.lakehouse.control.web.orchestration.OrchestrationController.validate(id: String)
+POST    /api/v1/orchestrations/:id/run                           com.hilabs.lakehouse.control.web.orchestration.OrchestrationController.run(id: String)
+POST    /api/v1/orchestrations/:id/stop                          com.hilabs.lakehouse.control.web.orchestration.OrchestrationController.stop(id: String)
+GET     /api/v1/orchestrations/:id/runs                          com.hilabs.lakehouse.control.web.orchestration.OrchestrationController.runs(id: String, limit: Int ?= 50)
+
+# ---- engine-facing ---------------------------------------------------------
+GET     /internal/orchestrations                                 com.hilabs.lakehouse.control.web.orchestration.OrchestrationController.listEnabled
+
 # ---- kafka -----------------------------------------------------------------
 GET     /api/v1/kafka/topics                                    com.hilabs.lakehouse.control.web.KafkaController.topics
 GET     /api/v1/kafka/topics/:topic                             com.hilabs.lakehouse.control.web.KafkaController.describe(topic: String)

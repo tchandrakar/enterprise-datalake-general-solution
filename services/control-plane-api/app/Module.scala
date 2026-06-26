@@ -1,6 +1,8 @@
 import com.google.inject.{AbstractModule, Provides}
 import com.hilabs.audit.{AuditDatabase, AuditService, AuditServiceImpl}
 import com.hilabs.lakehouse.control.config.{IcebergCatalogProvider, KafkaAdminProvider, TrinoConnectionPool}
+import com.hilabs.lakehouse.control.orchestration.runner.{ComponentRunner, ServiceRunner, SparkRunner}
+import com.hilabs.lakehouse.control.orchestration.service.*
 import com.hilabs.lakehouse.control.service.*
 import jakarta.inject.Singleton
 
@@ -38,6 +40,30 @@ class Module extends AbstractModule:
     bind(classOf[ContainerLogService]).to(classOf[ContainerLogServiceImpl])
     bind(classOf[TopologyCustomizationService]).to(classOf[TopologyCustomizationServiceImpl])
     bind(classOf[TransformDefinitionService]).to(classOf[TransformDefinitionServiceImpl])
+
+    // ---- generic orchestration model (docs/04) ----------------------------
+    // Repos are JIT-bound @Singleton classes (ensureSchema runs in their ctor);
+    // service traits bind to their impls, mirroring the layering above.
+    bind(classOf[ComponentTypeService]).to(classOf[ComponentTypeServiceImpl])
+    bind(classOf[ComponentService]).to(classOf[ComponentServiceImpl])
+    bind(classOf[ChannelService]).to(classOf[ChannelServiceImpl])
+    bind(classOf[OrchestrationService]).to(classOf[OrchestrationServiceImpl])
+    // The seed importer runs once at startup (idempotent + degrade-safe).
+    bind(classOf[OrchestrationSeeder]).asEagerSingleton()
+
+  /**
+   * Runner registry source set — the Guice multibinding `Map[kind, Runner]`
+   * realized as a `Set[ComponentRunner]` that [[com.hilabs.lakehouse.control.orchestration.runner.RunnerRegistry]]
+   * indexes by kind. Adding an execution backend = add a runner to this set
+   * (docs/04 §8.5), never an edit to a central switch.
+   */
+  @Provides
+  @Singleton
+  def componentRunners(spark: SparkRunner, service: ServiceRunner): java.util.Set[ComponentRunner] =
+    val set = new java.util.HashSet[ComponentRunner]()
+    set.add(spark)
+    set.add(service)
+    set
 
   /**
    * Shared audit sink/reader. The HikariCP pool is built env-first by

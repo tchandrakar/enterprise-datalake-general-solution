@@ -49,6 +49,14 @@ export default function DagFlowEdge({
   const dimmed = !!data.dimmed
   const focused = !!data.focused || selected
   const color = data.color || theme.palette.brand?.gray || '#A5A5A5'
+  // R15: WARN/override edges render red-dashed with a rule tooltip — visible,
+  // never silently a normal edge. `violation`/`violatedRule` are set by the
+  // orchestration canvas only; the existing Pipeline DAG never passes them, so
+  // its edges look exactly as before.
+  const violation = !!data.violation
+  const ruleTip = data.violatedRule
+    ? `Typing override (${data.violatedRule}) — this edge violates a wiring rule`
+    : 'Typing override — this edge violates a wiring rule'
 
   const strokeWidth = focused ? 2.75 : 1.6
 
@@ -61,7 +69,9 @@ export default function DagFlowEdge({
         stroke="transparent"
         strokeWidth={18}
         style={{ pointerEvents: 'stroke' }}
-      />
+      >
+        {violation ? <title>{ruleTip}</title> : null}
+      </path>
       <BaseEdge
         id={id}
         path={edgePath}
@@ -70,6 +80,7 @@ export default function DagFlowEdge({
           ...style,
           stroke: color,
           strokeWidth,
+          strokeDasharray: violation ? '6 4' : undefined,
           opacity: dimmed ? 0.18 : 1,
           transition: 'opacity 140ms ease, stroke-width 140ms ease',
           filter: focused ? `drop-shadow(0 0 4px ${color}66)` : 'none',
